@@ -17,5 +17,5 @@ jobs:
       - run: ./build-msys2.sh   # SoapySDR 0.8.1 (ABI 0.8, as in OnAir), then the module and its tests
       - uses: actions/upload-artifact@v4
         with:
-          name: rsr200Support-windows-x64-soapy0.8
-          path: out/librsr200Support.dll
+          name: rsr200_onair-windows-x64-soapy0.8
+          path: out/rsr200_onair.dll

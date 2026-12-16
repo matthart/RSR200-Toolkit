@@ -1,0 +1,108 @@
+# Builds and installs the RSR200 driver for every program you use, in one go:
+# OnAir-SDR (MSYS2 UCRT64), SDRangel, FoxSDR and SDR++ (Visual Studio).
+#
+# The folders come from build-all.json next to this script (copy
+# build-all.example.json and edit it). A program whose folder is empty or
+# missing is skipped. Double-click build-all.cmd, or in PowerShell:
+#   powershell -ExecutionPolicy Bypass -File .\build-all.ps1 [-Config my.json] [-Only onair,sdrpp]
+#
+# Close the programs before you run it: Windows cannot replace a DLL that is in use.
+#
+# Needs what the single builds need: MSYS2 for OnAir, Visual Studio 2022 (or
+# its Build Tools) with the C++ workload, CMake and Git for the others, vcpkg
+# and PothosSDR for SDR++. See README.md.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+param(
+    [string]$Config = "",
+    [string[]]$Only = @()
+)
+$ErrorActionPreference = "Stop"
+# -Only onair,sdrpp arrives as one string through powershell -File.
+$Only = @($Only | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ -ne "" })
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ($Config -eq "") { $Config = Join-Path $root "build-all.json" }
+if (-not (Test-Path $Config)) {
+    $example = Join-Path $root "build-all.example.json"
+    Copy-Item $example $Config
+    Write-Host "Created $Config from build-all.example.json."
+    Write-Host "Enter your folders there (leave a program empty to skip it), then run this again."
+    exit 1
+}
+$cfg = Get-Content -Raw $Config | ConvertFrom-Json
+function Get-Setting([string]$name, [string]$default = "") {
+    $p = $cfg.PSObject.Properties[$name]
+    if ($p -and $p.Value) { return [string]$p.Value }
+    return $default
+}
+function Wanted([string]$name) { return ($Only.Count -eq 0) -or ($Only -contains $name) }
+
+$results = [ordered]@{}
+function Run-Step([string]$name, [scriptblock]$body) {
+    Write-Host ""
+    Write-Host "######## $name ########" -ForegroundColor Cyan
+    try {
+        & $body
+        $script:results[$name] = "OK"
+    } catch {
+        Write-Host "$name failed: $_" -ForegroundColor Red
+        $script:results[$name] = "FAILED: $_"
+    }
+}
+
+# --- OnAir-SDR: MinGW (MSYS2 UCRT64) against SoapySDR 0.8, as OnAir's own build ---
+$onair = Get-Setting "OnAir"
+if ($onair -and (Wanted "onair")) {
+    Run-Step "OnAir" {
+        $msys = Get-Setting "Msys2" "C:\msys64"
+        $bash = Join-Path $msys "usr\bin\bash.exe"
+        if (-not (Test-Path $bash)) { throw "MSYS2 not found in $msys (setting Msys2). Install it from https://www.msys2.org" }
+        if (-not (Test-Path (Join-Path $onair "lib\SoapySDR"))) { throw "$onair\lib\SoapySDR not found. Is OnAir the folder of OnAir.exe?" }
+        $posix = & (Join-Path $msys "usr\bin\cygpath.exe") -u $root
+        $env:MSYSTEM = "UCRT64"
+        $env:CHERE_INVOKING = "1"
+        & $bash -lc "cd '$posix' && ./build-msys2.sh"
+        if ($LASTEXITCODE -ne 0) { throw "build-msys2.sh failed" }
+        $mods = Join-Path $onair "lib\SoapySDR\modules0.8"
+        New-Item -ItemType Directory -Force $mods | Out-Null
+        $old = Join-Path $mods "librsr200Support.dll"
+        if (Test-Path $old) { Remove-Item -Force $old; Write-Host "Removed the old $old" }
+        Copy-Item (Join-Path $root "out\rsr200_onair.dll") $mods -Force
+        Write-Host "Copied rsr200_onair.dll to $mods"
+    }
+}
+
+# --- SDRangel: MSVC against SDRangel's own SoapySDR ABI ---
+$sdrangel = Get-Setting "SDRangel"
+if ($sdrangel -and (Wanted "sdrangel")) {
+    Run-Step "SDRangel" {
+        & (Join-Path $root "sdrangel\build-sdrangel-module.ps1") -SdrangelInstall $sdrangel
+    }
+}
+
+# --- FoxSDR: MSVC against FoxSDR's SoapySDR ABI, found through SOAPY_SDR_PLUGIN_PATH ---
+$foxsdr = Get-Setting "FoxSDR"
+if ($foxsdr -and (Wanted "foxsdr")) {
+    Run-Step "FoxSDR" {
+        & (Join-Path $root "foxsdr\build-foxsdr-module.ps1") -FoxsdrInstall $foxsdr -FtdiDll (Get-Setting "FtdiDll")
+    }
+}
+
+# --- SDR++: native module, built in the SDR++ source tree ---
+$sdrpp = Get-Setting "SDRpp"
+if ($sdrpp -and (Wanted "sdrpp")) {
+    Run-Step "SDR++" {
+        & (Join-Path $root "sdrpp\build-sdrpp-module.ps1") -Vcpkg (Get-Setting "Vcpkg" "C:\vcpkg") -SdrppRef (Get-Setting "SdrppRef" "master") -SdrppInstall $sdrpp
+    }
+}
+
+Write-Host ""
+Write-Host "######## Summary ########" -ForegroundColor Cyan
+if ($results.Count -eq 0) { Write-Host "Nothing to do: no program folder set in $Config." }
+$failed = $false
+foreach ($k in $results.Keys) {
+    $v = $results[$k]
+    if ($v -eq "OK") { Write-Host ("{0,-10} OK" -f $k) -ForegroundColor Green }
+    else { Write-Host ("{0,-10} {1}" -f $k, $v) -ForegroundColor Red; $failed = $true }
+}
+if ($failed) { exit 1 }

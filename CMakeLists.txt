@@ -29,6 +29,13 @@ SOAPY_SDR_MODULE_UTIL(
         src/FTD3XXLoader.cpp
         src/ConfigFile.cpp
 )
+# File name of the module, so that each program's build says what it is for
+# (rsr200_onair, rsr200_sdrangel, rsr200_foxsdr). SoapySDR loads every DLL in
+# its module folder, whatever its name.
+set(RSR200_MODULE_NAME "" CACHE STRING "File name of the SoapySDR module without extension (default: rsr200Support)")
+if(RSR200_MODULE_NAME)
+    set_target_properties(rsr200Support PROPERTIES OUTPUT_NAME "${RSR200_MODULE_NAME}" PREFIX "")
+endif()
 
 option(RSR200_BUILD_TESTS "Build the tests against a simulated RSR200" OFF)
 if(RSR200_BUILD_TESTS)

@@ -74,13 +74,28 @@ Write-Host "== Build"
 cmake --build $build --config Release --target rsr200_source
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
-$dll = Join-Path $build "source_modules\rsr200_source\Release\rsr200_source.dll"
+$dll = Join-Path $build "source_modules\rsr200_source\Release\rsr200_sdrpp.dll"
 $out = Join-Path $here "out"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item $dll $out
-Write-Host "Built $out\rsr200_source.dll"
+Write-Host "Built $out\rsr200_sdrpp.dll"
 
 if ($SdrppInstall -ne "") {
-    Copy-Item $dll (Join-Path $SdrppInstall "modules")
-    Write-Host "Copied to $SdrppInstall\modules"
+    $mods = Join-Path $SdrppInstall "modules"
+    # Up to version 1.0.0 the module file was rsr200_source.dll. Both at once
+    # would load the same module twice.
+    $old = Join-Path $mods "rsr200_source.dll"
+    if (Test-Path $old) { Remove-Item -Force $old; Write-Host "Removed the old $old" }
+    Copy-Item $dll $mods -Force
+    Write-Host "Copied to $mods"
+    # A module added in SDR++'s Module manager is listed by its path in config.json.
+    $cfg = Join-Path $SdrppInstall "config.json"
+    if (Test-Path $cfg) {
+        $json = Get-Content -Raw $cfg
+        if ($json.Contains("rsr200_source.dll")) {
+            Copy-Item $cfg "$cfg.bak" -Force
+            Set-Content -NoNewline -Path $cfg -Value $json.Replace("rsr200_source.dll", "rsr200_sdrpp.dll")
+            Write-Host "Updated $cfg (backup: config.json.bak)"
+        }
+    }
 }

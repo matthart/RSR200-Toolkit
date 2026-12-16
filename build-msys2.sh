@@ -13,6 +13,7 @@
 set -euo pipefail
 
 SOAPY_VERSION="${SOAPY_VERSION:-0.8.1}"
+MODULE_NAME="${MODULE_NAME:-rsr200_onair}"
 
 if [ "${MSYSTEM:-}" != "UCRT64" ]; then
     echo "Please run this in the \"MSYS2 UCRT64\" shell (MSYSTEM is '${MSYSTEM:-unset}')." >&2
@@ -36,15 +37,15 @@ fi
 export PATH="$soapy/bin:$PATH"
 
 rm -rf build
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRSR200_BUILD_TESTS=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DSoapySDR_DIR="$soapy/share/cmake/SoapySDR"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRSR200_BUILD_TESTS=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DSoapySDR_DIR="$soapy/share/cmake/SoapySDR" -DRSR200_MODULE_NAME="$MODULE_NAME"
 cmake --build build
 (cd build && ctest --output-on-failure)
 
 mkdir -p out
-rm -f out/librsr200Support.dll
-cp build/librsr200Support.dll out/
+rm -f out/librsr200Support.dll "out/$MODULE_NAME.dll"
+cp "build/$MODULE_NAME.dll" out/
 echo
-echo "Built out/librsr200Support.dll for SoapySDR $SOAPY_VERSION."
+echo "Built out/$MODULE_NAME.dll for SoapySDR $SOAPY_VERSION."
 echo "Test it with the matching SoapySDRUtil:"
 echo "  export PATH=\"$soapy/bin:\$PATH\" SOAPY_SDR_PLUGIN_PATH=\"$here/out\""
 echo "  SoapySDRUtil --probe=\"driver=rsr200\""

@@ -19,3 +19,6 @@ set(SRC
 include(${SDRPP_MODULE_CMAKE})
 
 target_include_directories(rsr200_source PRIVATE "${RSR200_COMMON}")
+# The file says which program it is for; SDR++ goes by the module's own name
+# (rsr200_source), not by the file name.
+set_target_properties(rsr200_source PROPERTIES OUTPUT_NAME "rsr200_sdrpp")

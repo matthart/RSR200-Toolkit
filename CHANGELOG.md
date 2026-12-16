@@ -12,7 +12,12 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   `RSR200_CONFIG`, or `config=<path>`), with sections per program, for
   programs that show no driver settings. Read each time the receiver opens;
   device arguments win over it.
-* Not yet tested with a real receiver in FoxSDR.
+* The DLLs are named after their program: `rsr200_onair.dll`,
+  `rsr200_sdrangel.dll`, `rsr200_foxsdr.dll`, `rsr200_sdrpp.dll`. The build
+  scripts remove the files with the old names when they install.
+* `build-all.cmd` / `build-all.ps1`: builds and installs for all programs set
+  in `build-all.json`, including the MSYS2 build for OnAir.
+* FoxSDR tested with a real receiver.
 
 ## 1.0.0 - 2026-12-16
 

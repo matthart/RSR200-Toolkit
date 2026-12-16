@@ -71,7 +71,7 @@ $build = Join-Path $work "build-rsr200"
 $soapyCmake = "$soapyPrefix\cmake"
 if (-not (Test-Path "$soapyCmake\SoapySDRConfig.cmake")) { $soapyCmake = "$soapyPrefix\share\cmake\SoapySDR" }
 if (-not (Test-Path "$soapyCmake\SoapySDRConfig.cmake")) { throw "SoapySDRConfig.cmake not found under $soapyPrefix" }
-cmake -S $root -B $build -A x64 "-DSoapySDR_DIR=$soapyCmake" "-DCMAKE_PREFIX_PATH=$soapyPrefix" "-DRSR200_EXPECT_SOAPY_DIR=$soapyPrefix" -DRSR200_BUILD_TESTS=ON "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+cmake -S $root -B $build -A x64 "-DSoapySDR_DIR=$soapyCmake" "-DCMAKE_PREFIX_PATH=$soapyPrefix" "-DRSR200_EXPECT_SOAPY_DIR=$soapyPrefix" -DRSR200_BUILD_TESTS=ON "-DRSR200_MODULE_NAME=rsr200_sdrangel" "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 if ($LASTEXITCODE -ne 0) { throw "driver configure failed" }
 cmake --build $build --config Release
 if ($LASTEXITCODE -ne 0) { throw "driver build failed" }
@@ -84,13 +84,13 @@ if ($testExe) { Copy-Item "$soapyPrefix\bin\SoapySDR.dll" $testExe.DirectoryName
 ctest --test-dir $build -C Release --output-on-failure
 if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 
-$dll = Get-ChildItem -Recurse -Path $build -Filter "rsr200Support.dll" | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
-if (-not $dll) { throw "rsr200Support.dll not found in $build" }
+$dll = Get-ChildItem -Recurse -Path $build -Filter "rsr200_sdrangel.dll" | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
+if (-not $dll) { throw "rsr200_sdrangel.dll not found in $build" }
 $out = Join-Path $here "out"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item $dll.FullName $out
 $abi = (Select-String -Path "$soapyPrefix\include\SoapySDR\Version.h" -Pattern 'SOAPY_SDR_ABI_VERSION "([^"]+)"').Matches[0].Groups[1].Value
-Write-Host "Built $out\rsr200Support.dll for SoapySDR ABI $abi"
+Write-Host "Built $out\rsr200_sdrangel.dll for SoapySDR ABI $abi"
 
 if ($SdrangelInstall -ne "") {
     if ($sdrAbi -ne "" -and $sdrAbi -ne $abi) {
@@ -98,6 +98,9 @@ if ($SdrangelInstall -ne "") {
     }
     $mods = Join-Path $SdrangelInstall "lib\SoapySDR\modules$abi"
     New-Item -ItemType Directory -Force $mods | Out-Null
+    # The same driver under its old name would register "rsr200" twice.
+    $old = Join-Path $mods "rsr200Support.dll"
+    if (Test-Path $old) { Remove-Item -Force $old; Write-Host "Removed the old $old" }
     Copy-Item $dll.FullName $mods -Force
     Write-Host "Copied to $mods"
     Write-Host "Start SDRangel with: sdrangel.exe --soapy"

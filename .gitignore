@@ -13,3 +13,4 @@ sdrangel/out/
 *.log
 foxsdr/work/
 foxsdr/out/
+build-all.json

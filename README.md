@@ -38,8 +38,7 @@ Reuter RLA4 loop antenna in these programs:
 | SDRangel | 8.3.0 |
 | SDR++ | 1.3.2 |
 
-FoxSDR support (1.1.0) is new and has not been tested with a real receiver
-yet. That test was partial: receiving on HF1 and VHF, the antenna power, the RLA4
+FoxSDR (1.1.0) was tried with the real receiver too. That test was partial: receiving on HF1 and VHF, the antenna power, the RLA4
 and the settings were tried; HF2, diversity and every sample rate were not.
 Please open an issue if something does not work with your receiver.
 
@@ -50,10 +49,10 @@ Ready-built DLLs for Windows x64 are on the
 
 | File | For | Copy to |
 |---|---|---|
-| `librsr200Support.dll` | OnAir-SDR (SoapySDR 0.8, MinGW) | `<OnAir folder>\lib\SoapySDR\modules0.8` |
-| `rsr200Support.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
-| `rsr200Support-foxsdr.dll` | FoxSDR (SoapySDR 0.9, MSVC) | a folder named in `SOAPY_SDR_PLUGIN_PATH`, see [FoxSDR](#foxsdr) |
-| `rsr200_source.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
+| `rsr200_onair.dll` | OnAir-SDR (SoapySDR 0.8, MinGW) | `<OnAir folder>\lib\SoapySDR\modules0.8` |
+| `rsr200_sdrangel.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
+| `rsr200_foxsdr.dll` | FoxSDR (SoapySDR 0.9, MSVC) | a folder named in `SOAPY_SDR_PLUGIN_PATH`, see [FoxSDR](#foxsdr) |
+| `rsr200_sdrpp.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
 
 All of them also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
 [Install for OnAir](#install-for-onair), step 1). To build them yourself, see
@@ -122,6 +121,41 @@ Not done yet: LAN (TCP/UDP), both channels as two streams at once, control data
 for RFA2 and RAP1/RAP2 (only off, +12 V and RLA4 are offered), firmware update.
 Use Reuter's own software for a firmware update.
 
+Release 1.0.0 named the files `librsr200Support.dll` (OnAir), `rsr200Support.dll`
+(SDRangel) and `rsr200_source.dll` (SDR++). Delete the old file when you install
+the new one: two copies of the driver in one folder register it twice.
+
+## Build all at once
+
+`build-all.cmd` builds the driver for every program you use and installs it
+there, one program after the other, and prints a summary at the end:
+
+1. Install what the single builds need: MSYS2 for OnAir (see [Build](#build)),
+   Visual Studio 2022 Build Tools with the C++ workload, CMake and Git for the
+   others, vcpkg and PothosSDR for SDR++ (see [SDR++](#sdr)).
+2. Close the programs, since Windows cannot replace a DLL that is in use.
+3. Double-click `build-all.cmd`. On the first run it creates `build-all.json`
+   from `build-all.example.json` and stops. Enter your folders there:
+
+   ```json
+   {
+       "OnAir": "C:\\radio\\OnAir",
+       "Msys2": "C:\\msys64",
+       "SDRangel": "C:\\radio\\SDRangel",
+       "FoxSDR": "C:\\radio\\FoxSDR",
+       "FtdiDll": "C:\\radio\\FoxSDR\\FTD3XXWU.dll",
+       "SDRpp": "C:\\radio\\sdrpp_windows_x64",
+       "Vcpkg": "C:\\vcpkg",
+       "SdrppRef": "master"
+   }
+   ```
+
+   Leave a program out (or empty) to skip it. Then double-click it again.
+
+To build only some programs: `build-all.cmd -Only onair,sdrpp` (names: onair,
+sdrangel, foxsdr, sdrpp). The OnAir build runs `build-msys2.sh` in MSYS2's
+UCRT64 shell by itself; you do not need to open that shell.
+
 ## Build
 
 You need Windows 10/11, 64 bit. The module must be built with the same
@@ -142,7 +176,7 @@ either.
    ```
 
    It installs git, the compiler and CMake with pacman, builds SoapySDR 0.8.1,
-   builds the module, runs the tests and puts `librsr200Support.dll` into `out/`.
+   builds the module, runs the tests and puts `rsr200_onair.dll` into `out/`.
    For a program that uses SoapySDR 0.9, run `SOAPY_VERSION=0.9.0 ./build-msys2.sh`.
 
 If the folder is in a GitHub repository, `.github/workflows/windows.yml` builds
@@ -159,7 +193,7 @@ the same DLL there and offers it for download under the workflow run.
    `OnAir.exe`. With the old driver ("FTDI FT601 USB 3.0 Bridge Device"), use the
    x64 `FTD3XX.dll` instead. If OnAir's log says "Windows error 193", the DLL is
    the 32-bit one.
-2. **The module.** Copy `out\librsr200Support.dll` into OnAir's own module
+2. **The module.** Copy `out\rsr200_onair.dll` into OnAir's own module
    folder, `<OnAir folder>\lib\SoapySDR\modules0.8` (next to
    `libremoteSupport.dll`), and start OnAir again. Setting
    `SOAPY_SDR_PLUGIN_PATH` did not work with OnAir in the first test.
@@ -259,7 +293,7 @@ powershell -ExecutionPolicy Bypass -File .\build-foxsdr-module.ps1 -FoxsdrInstal
 It reads the ABI from FoxSDR's `SoapySDR.dll`, builds that SoapySDR version and
 the driver, runs the tests, and then:
 
-* copies `rsr200Support.dll` to `%LOCALAPPDATA%\SoapyRSR200\modules0.9` and adds
+* copies `rsr200_foxsdr.dll` to `%LOCALAPPDATA%\SoapyRSR200\modules0.9` and adds
   that folder to your user's `SOAPY_SDR_PLUGIN_PATH` (FoxSDR reads it; leave
   this out with `-NoPluginPath`),
 * creates `%APPDATA%\SoapyRSR200\rsr200.conf` with a `[cascade]` section to
@@ -309,7 +343,8 @@ the `sdrpp_core.dll` it loads into.
 
    It installs fftw3, glfw3 and zstd with vcpkg, gets the SDR++ source, adds the
    module, builds only the SDR++ core and `rsr200_source`, and copies
-   `rsr200_source.dll` into your SDR++ `modules` folder. `-SdrppRef` picks the
+   `rsr200_sdrpp.dll` into your SDR++ `modules` folder (and removes an old
+   `rsr200_source.dll`). `-SdrppRef` picks the
    SDR++ version to build against (a tag or commit; default `master`, which
    matches a recent nightly).
 
@@ -346,10 +381,10 @@ powershell -ExecutionPolicy Bypass -File .\build-sdrangel-module.ps1 -SdrangelIn
 ```
 
 It reads the ABI from SDRangel's own `SoapySDR.dll`, builds the matching SoapySDR
-with Visual Studio, then the driver and its tests, and copies `rsr200Support.dll`
+with Visual Studio, then the driver and its tests, and copies `rsr200_sdrangel.dll`
 into `lib\SoapySDR\modules<ABI>` (creating that folder). Writing to
 `C:\Program Files` needs an administrator PowerShell; otherwise copy
-`sdrangel\out\rsr200Support.dll` there yourself. To force a version, pass
+`sdrangel\out\rsr200_sdrangel.dll` there yourself. To force a version, pass
 `-SoapyRef` with a SoapySDR tag or commit.
 
 ### Use
