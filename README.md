@@ -10,6 +10,15 @@ use the ExtIO DLL.
 It also contains a native module for [SDR++](https://www.sdrpp.org), which
 shares the receiver code with the SoapySDR driver.
 
+> **AI notice.** This software was created with the help of AI: the code, the
+> build scripts and this documentation were written largely by
+> [Claude](https://claude.ai) (Anthropic's AI model), working with the maintainer.
+> The maintainer directed the work, reviewed it and tested it on a real RSR200.
+> AI-written code can contain mistakes that tests and a partial hardware test did
+> not catch, so check that it behaves as you expect with your receiver and
+> antennas. Like all of this project, it comes without any warranty (see the
+> [License](#license)).
+
 It was written from Reuter's protocol description *Datenprotokolle RSR200*,
 issue 0.52, for **firmware 2.25**. Its automatic tests run against a simulated
 RSR200.
