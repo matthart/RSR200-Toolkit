@@ -29,12 +29,12 @@ if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $exe = Join-Path $build "Release\rsr200_tcp.exe"
 if (-not (Test-Path $exe)) { throw "rsr200_tcp.exe not found in $build\Release" }
 $out = Join-Path $here "out"
-New-Item -ItemType Directory -Force $out | Out-Null
+if (-not (Test-Path $out)) { [void][System.IO.Directory]::CreateDirectory($out) }
 Copy-Item $exe $out -Force
 Write-Host "Built $out\rsr200_tcp.exe"
 
 if ($Install -ne "") {
-    New-Item -ItemType Directory -Force $Install | Out-Null
+    if (-not (Test-Path $Install)) { [void][System.IO.Directory]::CreateDirectory($Install) }
     Copy-Item $exe $Install -Force
     Write-Host "Copied to $Install"
     if ($FtdiDll -ne "") {

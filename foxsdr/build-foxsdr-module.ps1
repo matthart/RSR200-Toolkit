@@ -52,7 +52,7 @@ $work = Join-Path $here "work"
 $soapySrc = Join-Path $work "src-soapysdr"
 $soapyBuild = Join-Path $work "build-soapysdr"
 $soapyPrefix = Join-Path $work "install-soapysdr"
-New-Item -ItemType Directory -Force $work | Out-Null
+if (-not (Test-Path $work)) { [void][System.IO.Directory]::CreateDirectory($work) }
 
 Write-Host "== SoapySDR at $SoapyRef (MSVC)"
 if (-not (Test-Path (Join-Path $soapySrc ".git"))) {
@@ -96,7 +96,7 @@ if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 $dll = Get-ChildItem -Recurse -Path $build -Filter "rsr200_foxsdr.dll" | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
 if (-not $dll) { throw "rsr200_foxsdr.dll not found in $build" }
 $out = Join-Path $here "out"
-New-Item -ItemType Directory -Force $out | Out-Null
+if (-not (Test-Path $out)) { [void][System.IO.Directory]::CreateDirectory($out) }
 Copy-Item $dll.FullName $out
 $abi = (Select-String -Path "$soapyPrefix\include\SoapySDR\Version.h" -Pattern 'SOAPY_SDR_ABI_VERSION "([^"]+)"').Matches[0].Groups[1].Value
 Write-Host "Built $out\rsr200_foxsdr.dll for SoapySDR ABI $abi"
@@ -106,7 +106,7 @@ if ($appAbi -ne "" -and $appAbi -ne $abi) {
 
 if (-not $NoPluginPath) {
     $mods = Join-Path $env:LOCALAPPDATA "SoapyRSR200\modules$abi"
-    New-Item -ItemType Directory -Force $mods | Out-Null
+    if (-not (Test-Path $mods)) { [void][System.IO.Directory]::CreateDirectory($mods) }
     # The same driver under its old name would register "rsr200" twice.
     $old = Join-Path $mods "rsr200Support.dll"
     if (Test-Path $old) { Remove-Item -Force $old; Write-Host "Removed the old $old" }
@@ -125,7 +125,7 @@ if (-not $NoPluginPath) {
 $confDir = Join-Path $env:APPDATA "SoapyRSR200"
 $conf = Join-Path $confDir "rsr200.conf"
 if (-not (Test-Path $conf)) {
-    New-Item -ItemType Directory -Force $confDir | Out-Null
+    if (-not (Test-Path $confDir)) { [void][System.IO.Directory]::CreateDirectory($confDir) }
     $ftdiLine = "# ftdi_dll = C:\path\to\FTD3XXWU.dll"
     if ($FtdiDll -ne "") { $ftdiLine = "ftdi_dll = $FtdiDll" }
     @"

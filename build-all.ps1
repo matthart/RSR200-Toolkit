@@ -65,7 +65,7 @@ if ($onair -and (Wanted "onair")) {
         & $bash -lc "cd '$posix' && ./build-msys2.sh"
         if ($LASTEXITCODE -ne 0) { throw "build-msys2.sh failed" }
         $mods = Join-Path $onair "lib\SoapySDR\modules0.8"
-        New-Item -ItemType Directory -Force $mods | Out-Null
+        if (-not (Test-Path $mods)) { [void][System.IO.Directory]::CreateDirectory($mods) }
         $old = Join-Path $mods "librsr200Support.dll"
         if (Test-Path $old) { Remove-Item -Force $old; Write-Host "Removed the old $old" }
         Copy-Item (Join-Path $root "out\rsr200_onair.dll") $mods -Force

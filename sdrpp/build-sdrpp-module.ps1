@@ -32,7 +32,7 @@ Write-Host "== vcpkg: fftw3, glfw3, zstd"
 if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed" }
 
 Write-Host "== SDR++ source at $SdrppRef"
-New-Item -ItemType Directory -Force $work | Out-Null
+if (-not (Test-Path $work)) { [void][System.IO.Directory]::CreateDirectory($work) }
 if (-not (Test-Path $src)) {
     git clone https://github.com/AlexandreRouma/SDRPlusPlus $src
     if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
@@ -47,7 +47,7 @@ $mod = Join-Path $src "source_modules\rsr200_source"
 if (Test-Path $mod) { Remove-Item -Recurse -Force $mod }
 Copy-Item -Recurse (Join-Path $here "rsr200_source") $mod
 $common = Join-Path $mod "common"
-New-Item -ItemType Directory -Force $common | Out-Null
+if (-not (Test-Path $common)) { [void][System.IO.Directory]::CreateDirectory($common) }
 foreach ($f in "Receiver.hpp", "Receiver.cpp", "UsbTransport.cpp", "Transport.hpp", "FTD3XXLoader.hpp", "FTD3XXLoader.cpp", "RSR200Protocol.hpp", "Version.hpp") {
     Copy-Item (Join-Path $root "src\$f") $common
 }
@@ -76,7 +76,7 @@ if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
 $dll = Join-Path $build "source_modules\rsr200_source\Release\rsr200_sdrpp.dll"
 $out = Join-Path $here "out"
-New-Item -ItemType Directory -Force $out | Out-Null
+if (-not (Test-Path $out)) { [void][System.IO.Directory]::CreateDirectory($out) }
 Copy-Item $dll $out
 Write-Host "Built $out\rsr200_sdrpp.dll"
 
