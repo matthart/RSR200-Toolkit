@@ -55,7 +55,7 @@ Ready-built files for Windows x64 are on the
 |---|---|---|
 | `rsr200_onair.dll` | OnAir-SDR (SoapySDR 0.8, MinGW) | `<OnAir folder>\lib\SoapySDR\modules0.8` |
 | `rsr200_sdrangel.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
-| `rsr200_foxsdr.dll` | FoxSDR (SoapySDR 0.9, MSVC) | a folder named in `SOAPY_SDR_PLUGIN_PATH`, see [FoxSDR](#foxsdr) |
+| `rsr200_foxsdr.dll` | FoxSDR (MSVC, FoxSDR's SoapySDR ABI) | a folder that FoxSDR gets in `SOAPY_SDR_PLUGIN_PATH` from a starter, see [FoxSDR](#foxsdr) |
 | `rsr200_sdrpp.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
 | `rsr200_tcp.exe` | welle.io and other rtl_tcp programs | any folder, e.g. `C:\radio\RSR200_CONFIG`, see [rtl_tcp server](#rtl_tcp-server-for-eg-welleio) |
 | `rsr200.conf.example` | the [settings file](#settings-file) to start from | rename to `rsr200.conf` |
@@ -320,21 +320,28 @@ powershell -ExecutionPolicy Bypass -File .\build-foxsdr-module.ps1 -FoxsdrInstal
 It reads the ABI from FoxSDR's `SoapySDR.dll`, builds that SoapySDR version and
 the driver, runs the tests, and then:
 
-* copies `rsr200_foxsdr.dll` to `<SettingsFolder>\modules0.9` and adds
-  that folder to your user's `SOAPY_SDR_PLUGIN_PATH` (FoxSDR reads it; leave
-  this out with `-NoPluginPath`). Without `-SettingsFolder C:\radio\RSR200_CONFIG`
-  it uses `%LOCALAPPDATA%\SoapyRSR200\modules0.9`,
+* copies `rsr200_foxsdr.dll` to `<SettingsFolder>\modules<ABI>` (for example
+  `C:\radio\RSR200_CONFIG\modules0.8`; without `-SettingsFolder` to
+  `%LOCALAPPDATA%\SoapyRSR200\modules<ABI>`),
+* writes `start-foxsdr.cmd` next to that folder and a desktop shortcut
+  **FoxSDR (RSR200)** to it. The starter sets `SOAPY_SDR_PLUGIN_PATH` for FoxSDR
+  alone and starts `cascade.exe`; FoxSDR reads that variable to find extra
+  modules,
 * creates `rsr200.conf` (in `-SettingsFolder`, else in `%APPDATA%\SoapyRSR200`)
   with a `[cascade]` section to fill in, if there is no settings file yet. `-FtdiDll` writes the path of the
   x64 `FTD3XXWU.dll` into it, since FoxSDR's own folder is write-protected.
 
-Other SoapySDR programs that read `SOAPY_SDR_PLUGIN_PATH` will see this DLL too.
-If their SoapySDR has another ABI, they skip it with a warning.
+The script does **not** set `SOAPY_SDR_PLUGIN_PATH` for your user: every SoapySDR
+program would then load this driver, and a program with an `rsr200` driver of its
+own (WavViewDX) could no longer open the receiver ("SoapySDR::Device::make() no
+match"). Version 1.1.0 of the script did set it; the script now takes such entries
+out of the user variable again. `-NoPluginPath` only builds.
 
 ### Use
 
-1. Close FoxSDR completely and start it again, so that it sees the new
-   `SOAPY_SDR_PLUGIN_PATH`.
+1. Start FoxSDR with the desktop shortcut **FoxSDR (RSR200)** (or
+   `start-foxsdr.cmd`). Started from its own shortcut, FoxSDR does not see the
+   driver.
 2. Close OnAir, SDR++, SDRangel, HDSDR or anything else using the RSR200.
 3. Pick **Reuter RSR200 [serial]** in FoxSDR's source list. Choose the input
    with its antenna setting and ATT with its gain.

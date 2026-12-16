@@ -6,10 +6,12 @@
 # version first and then the driver against it.
 #
 # FoxSDR finds extra SoapySDR modules through SOAPY_SDR_PLUGIN_PATH. The script
-# copies the driver to %LOCALAPPDATA%\SoapyRSR200\modules<ABI> and adds that
-# folder to your user's SOAPY_SDR_PLUGIN_PATH. It also creates the settings
-# file %APPDATA%\SoapyRSR200\rsr200.conf if there is none, because FoxSDR shows
-# no driver settings (see the README).
+# does NOT set it for your user (other SoapySDR programs would load the driver
+# too); it writes start-foxsdr.cmd, which sets it for FoxSDR alone, and a desktop
+# shortcut "FoxSDR (RSR200)" to it. The driver goes to <SettingsFolder>\modules<ABI>
+# (default %LOCALAPPDATA%\SoapyRSR200). It also creates the settings file
+# rsr200.conf if there is none, because FoxSDR shows no driver settings (see
+# the README).
 #
 # Needs: Visual Studio 2022 or its Build Tools with the C++ workload, CMake, Git.
 #
@@ -21,7 +23,7 @@
 #                 0.8 -> soapy-sdr-0.8.1, 0.8-3 -> commit 1667b4e.
 # -FtdiDll:       full path of the x64 FTD3XXWU.dll, written into a new settings
 #                 file as ftdi_dll (FoxSDR's folder is write-protected).
-# -NoPluginPath:  do not change SOAPY_SDR_PLUGIN_PATH; only build.
+# -NoPluginPath:  only build; do not install the driver or write the starter.
 # -SettingsFolder: folder for the module (modules<ABI>) and rsr200.conf, e.g.
 #                 C:\radio\RSR200_CONFIG. Default: %LOCALAPPDATA%\SoapyRSR200 for the
 #                 module and %APPDATA%\SoapyRSR200\rsr200.conf.
@@ -109,32 +111,59 @@ if ($appAbi -ne "" -and $appAbi -ne $abi) {
 }
 
 if (-not $NoPluginPath) {
-    $defaultMods = Join-Path $env:LOCALAPPDATA "SoapyRSR200\modules$abi"
-    $mods = $defaultMods
-    if ($SettingsFolder -ne "") { $mods = Join-Path $SettingsFolder "modules$abi" }
+    $defaultRoot = Join-Path $env:LOCALAPPDATA "SoapyRSR200"
+    $base = $defaultRoot
+    if ($SettingsFolder -ne "") { $base = $SettingsFolder }
+    $mods = Join-Path $base "modules$abi"
     if (-not (Test-Path $mods)) { [void][System.IO.Directory]::CreateDirectory($mods) }
     # The same driver under its old name would register "rsr200" twice.
     $old = Join-Path $mods "rsr200Support.dll"
     if (Test-Path $old) { Remove-Item -Force $old; Write-Host "Removed the old $old" }
     Copy-Item $dll.FullName $mods -Force
     Write-Host "Copied to $mods"
+
+    # Up to now this script added the module folder to the USER's
+    # SOAPY_SDR_PLUGIN_PATH. Every SoapySDR program then loaded this driver, and
+    # one with its own "rsr200" driver (WavViewDX) could no longer open the
+    # receiver. Take such entries out again.
     $current = [Environment]::GetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", "User")
-    $parts = @()
-    if ($current) { $parts = @($current.Split(";") | Where-Object { $_ -ne "" }) }
-    # Earlier installs in another folder (the default one or an older settings
-    # folder) would register "rsr200" twice: take them out.
-    $stale = @($parts | Where-Object { $_ -ne $mods -and ($_ -eq $defaultMods -or (Test-Path (Join-Path $_ "rsr200_foxsdr.dll"))) })
-    foreach ($p in $stale) {
-        Get-ChildItem $p -Filter "rsr200*.dll" -ErrorAction SilentlyContinue | Remove-Item -Force
-        Write-Host "Removed the old driver folder $p from SOAPY_SDR_PLUGIN_PATH"
+    if ($current) {
+        $parts = @($current.Split(";") | Where-Object { $_ -ne "" })
+        $ours = @($parts | Where-Object {
+            $_ -like "$defaultRoot\modules*" -or $_ -like "$base\modules*" -or (Test-Path (Join-Path $_ "rsr200_foxsdr.dll"))
+        })
+        foreach ($p in $ours) {
+            if ($p -ne $mods) { Get-ChildItem $p -Filter "rsr200*.dll" -ErrorAction SilentlyContinue | Remove-Item -Force }
+            Write-Host "Removed $p from your user's SOAPY_SDR_PLUGIN_PATH"
+        }
+        $rest = @($parts | Where-Object { $ours -notcontains $_ })
+        if ($rest.Count -eq 0) { [Environment]::SetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", $null, "User") }
+        elseif ($ours.Count -gt 0) { [Environment]::SetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", ($rest -join ";"), "User") }
     }
-    if ($stale.Count -gt 0) {
-        $parts = @($parts | Where-Object { $stale -notcontains $_ })
-        [Environment]::SetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", ($parts -join ";"), "User")
-    }
-    if ($parts -notcontains $mods) {
-        [Environment]::SetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", (($parts + $mods) -join ";"), "User")
-        Write-Host "Added $mods to your user's SOAPY_SDR_PLUGIN_PATH"
+
+    # Instead: a starter that sets SOAPY_SDR_PLUGIN_PATH for FoxSDR alone.
+    $cascade = Join-Path $FoxsdrInstall "cascade.exe"
+    $starter = Join-Path $base "start-foxsdr.cmd"
+    @"
+@echo off
+rem Starts FoxSDR with the RSR200 driver. Only FoxSDR (and what it starts) sees
+rem this SOAPY_SDR_PLUGIN_PATH; other SoapySDR programs are not affected.
+set "SOAPY_SDR_PLUGIN_PATH=%~dp0modules$abi;%SOAPY_SDR_PLUGIN_PATH%"
+start "" "$cascade" %*
+"@ | Set-Content -Encoding ASCII $starter
+    Write-Host "Created $starter"
+    try {
+        $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "FoxSDR (RSR200).lnk"
+        $sh = New-Object -ComObject WScript.Shell
+        $sc = $sh.CreateShortcut($lnk)
+        $sc.TargetPath = $starter
+        $sc.WorkingDirectory = $FoxsdrInstall
+        $sc.IconLocation = "$cascade,0"
+        $sc.WindowStyle = 7
+        $sc.Save()
+        Write-Host "Created the desktop shortcut $lnk"
+    } catch {
+        Write-Warning "No desktop shortcut created ($_). Start FoxSDR with $starter."
     }
 }
 
@@ -154,4 +183,4 @@ if ($SettingsFolder -ne "") {
         Write-Host "Settings file: $conf"
     }
 }
-Write-Host "Close FoxSDR completely and start it again, so it sees SOAPY_SDR_PLUGIN_PATH."
+Write-Host "Close FoxSDR and start it with start-foxsdr.cmd or the desktop shortcut 'FoxSDR (RSR200)'."

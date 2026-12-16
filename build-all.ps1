@@ -89,7 +89,7 @@ if ($sdrangel -and (Wanted "sdrangel")) {
     }
 }
 
-# --- FoxSDR: MSVC against FoxSDR's SoapySDR ABI, found through SOAPY_SDR_PLUGIN_PATH ---
+# --- FoxSDR: MSVC against FoxSDR's SoapySDR ABI, started through start-foxsdr.cmd ---
 $foxsdr = Get-Setting "FoxSDR"
 if ($foxsdr -and (Wanted "foxsdr")) {
     Run-Step "FoxSDR" {
