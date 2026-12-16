@@ -1,4 +1,4 @@
-# SoapyRSR200: Reuter RSR200 for SoapySDR (OnAir-SDR, SDRangel, FoxSDR and SDR++)
+# SoapyRSR200: SoapySDR and rtl_tcp driver for Reuter RSR200 (OnAir-SDR, SDRangel, FoxSDR, Welle.io and SDR++)
 
 A [SoapySDR](https://github.com/pothosware/SoapySDR) driver module for the
 Reuter RSR200(B) direct-sampling receiver, so that SoapySDR programs such as
@@ -7,8 +7,10 @@ can use it. It talks to the receiver over **USB**
 through FTDI's own D3XX library, the one Reuter's ExtIO DLL uses. It does not
 use the ExtIO DLL.
 
-It also contains a native module for [SDR++](https://www.sdrpp.org), which
-shares the receiver code with the SoapySDR driver.
+It also contains a native module for [SDR++](https://www.sdrpp.org) and an
+[rtl_tcp server](#rtl_tcp-server-for-eg-welleio) for programs such as
+[welle.io](https://www.welle.io), which share the receiver code with the
+SoapySDR driver.
 
 > **AI notice.** This software was created with the help of AI: the code, the
 > build scripts and this documentation were written largely by
@@ -37,14 +39,16 @@ Reuter RLA4 loop antenna in these programs:
 | OnAir-SDR | 5.2 |
 | SDRangel | 8.3.0 |
 | SDR++ | 1.3.2 |
+| FoxSDR | 0.99.120 |
+| welle.io (through the rtl_tcp server) | 2.7 |
 
-FoxSDR (1.1.0) was tried with the real receiver too. That test was partial: receiving on HF1 and VHF, the antenna power, the RLA4
+That test was partial: receiving on HF1 and VHF, the antenna power, the RLA4
 and the settings were tried; HF2, diversity and every sample rate were not.
 Please open an issue if something does not work with your receiver.
 
 ## Download
 
-Ready-built DLLs for Windows x64 are on the
+Ready-built files for Windows x64 are on the
 [Releases](https://github.com/r0tw4n9/SoapyRSR200/releases) page:
 
 | File | For | Copy to |
@@ -53,6 +57,8 @@ Ready-built DLLs for Windows x64 are on the
 | `rsr200_sdrangel.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
 | `rsr200_foxsdr.dll` | FoxSDR (SoapySDR 0.9, MSVC) | a folder named in `SOAPY_SDR_PLUGIN_PATH`, see [FoxSDR](#foxsdr) |
 | `rsr200_sdrpp.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
+| `rsr200_tcp.exe` | welle.io and other rtl_tcp programs | any folder, e.g. `C:\radio\RSR200_CONFIG`, see [rtl_tcp server](#rtl_tcp-server-for-eg-welleio) |
+| `rsr200.conf.example` | the [settings file](#settings-file) to start from | rename to `rsr200.conf` |
 
 All of them also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
 [Install for OnAir](#install-for-onair), step 1). To build them yourself, see
@@ -419,7 +425,7 @@ into `lib\SoapySDR\modules<ABI>` (creating that folder). Writing to
    (antenna), ATT gain, sample rate and the settings (inputs, antennas, VHF preamp,
    ADC clock, ...) are in the SoapySDR device panel.
 
-## welle.io and other rtl_tcp programs
+## rtl_tcp server (for e.g. welle.io)
 
 [welle.io](https://www.welle.io) (a DAB/DAB+ receiver) has no SoapySDR in its
 Windows build; it takes RTL-SDR, Airspy and **rtl_tcp**. `rsr200_tcp.exe` serves
@@ -429,6 +435,14 @@ as it is.
 **Range:** DAB Band III is 174 - 240 MHz, within the RSR200's range of about
 250 MHz on the VHF input. With the ADC clock of 131.1 MHz for 2.048 MSps, these
 frequencies lie in the 3rd and 4th Nyquist zone; the driver handles that.
+
+**No direct control of the RSR200's parameters.** The rtl_tcp protocol only
+knows frequency, sample rate and the gain of an RTL-SDR dongle. A program that
+uses the rtl_tcp server therefore cannot set the ATT directly (its gain is only
+mapped onto the ATT roughly, see below), nor the antenna, antenna power, RLA4
+direction, VHF preamp, ADC combining or diversity. Set these in the
+[settings file](#settings-file) (a section per program) or on the command line
+of `rsr200_tcp.exe`; they apply when the server starts.
 
 What it does:
 

@@ -28,7 +28,8 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   for `rsr200.conf` and the FoxSDR module; `tools/setup-settings.ps1` sets
   `RSR200_CONFIG`. `rsr200.conf.example` with a `[welle-io]` section that
   keeps welle.io on the VHF input.
-* FoxSDR tested with a real receiver.
+* Tested with a real receiver in FoxSDR 0.99.120 and welle.io 2.7 (through
+  the rtl_tcp server).
 
 ## 1.0.0 - 2026-12-16
 
