@@ -17,6 +17,10 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   scripts remove the files with the old names when they install.
 * `build-all.cmd` / `build-all.ps1`: builds and installs for all programs set
   in `build-all.json`, including the MSYS2 build for OnAir.
+* `rsr200_tcp.exe` (tools/rsr200_tcp): the RSR200 as an rtl_tcp server for
+  welle.io and other rtl_tcp clients. Resamples to the exact rate asked for,
+  maps the client's gain to the ATT, picks HF1/VHF by frequency. Tested against
+  the simulated receiver only.
 * FoxSDR tested with a real receiver.
 
 ## 1.0.0 - 2026-12-16

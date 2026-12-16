@@ -6,5 +6,7 @@
     "FtdiDll": "C:\\RSR200\\FTD3XXWU.dll",
     "SDRpp": "C:\\radio\\sdrpp_windows_x64",
     "Vcpkg": "C:\\vcpkg",
-    "SdrppRef": "master"
+    "SdrppRef": "master",
+    "RtlTcp": "C:\\radio\\rsr200_tcp",
+    "WelleIo": "C:\\radio\\welle.io"
 }

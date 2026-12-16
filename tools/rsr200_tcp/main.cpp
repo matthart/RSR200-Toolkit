@@ -1,0 +1,444 @@
+// rsr200_tcp: serves the RSR200 as an rtl_tcp server, so that programs with an
+// rtl_tcp input (welle.io, and many others) can use it without a driver of their own.
+//
+// rtl_tcp protocol: on connect the server sends 12 bytes, "RTL0", the tuner
+// type and the number of tuner gains (both 32 bit big-endian). Then it streams
+// interleaved unsigned 8-bit I/Q (128 = zero). The client sends 5-byte commands:
+// one command byte and a 32-bit big-endian parameter.
+//
+// Usage: rsr200_tcp [-a address] [-p port] [key=value ...]
+//   key=value: the same device arguments and settings as the SoapySDR driver
+//   (README), e.g. ant1=rla4 vhf_preamp=true ftdi_dll=C:\RSR200\FTD3XXWU.dll.
+//   The settings file rsr200.conf is read too, with the section [rsr200_tcp].
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ConfigFile.hpp"
+#include "Receiver.hpp"
+#include "Transport.hpp"
+#include "Version.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef SOCKET socket_t;
+#define CLOSESOCK closesocket
+static const socket_t BAD_SOCKET = INVALID_SOCKET;
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <unistd.h>
+typedef int socket_t;
+#define CLOSESOCK close
+static const socket_t BAD_SOCKET = -1;
+#endif
+
+using namespace rsr200;
+
+namespace {
+
+std::mutex gLogMutex;
+
+void logLine(const char *fmt, ...)
+{
+    std::lock_guard<std::mutex> lock(gLogMutex);
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', stderr);
+    std::fflush(stderr);
+}
+
+void receiverLog(LogLevel level, const std::string &msg)
+{
+    if (level == LOG_DEBUG) return;
+    logLine("%s%s", level == LOG_ERROR ? "ERROR: " : level == LOG_WARNING ? "WARNING: " : "", msg.c_str());
+}
+
+// What welle.io and other clients expect from an R820T dongle: 29 gains, 0 .. 49.6 dB.
+constexpr uint32_t TUNER_R820T = 5;
+constexpr uint32_t R820T_GAIN_COUNT = 29;
+const double R820T_GAINS[R820T_GAIN_COUNT] = {0.0,  0.9,  1.4,  2.7,  3.7,  7.7,  8.7,  12.5, 14.4, 15.7,
+                                              16.6, 19.7, 20.7, 22.9, 25.4, 28.0, 29.7, 32.8, 33.8, 36.4,
+                                              37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6};
+
+// Above this the VHF input is used, below it HF1 (unless input1 is given).
+constexpr double VHF_FROM_HZ = 66e6;
+
+struct Options {
+    std::string address = "127.0.0.1";
+    int port = 1234;
+    Args args;
+};
+
+void usage()
+{
+    std::fprintf(stderr,
+                 "rsr200_tcp %s: the Reuter RSR200 as an rtl_tcp server\n"
+                 "Usage: rsr200_tcp [-a address] [-p port] [key=value ...]\n"
+                 "  -a  address to listen on (default 127.0.0.1; 0.0.0.0 = all)\n"
+                 "  -p  port (default 1234)\n"
+                 "  key=value: device arguments and settings as in the SoapyRSR200 README,\n"
+                 "  e.g. ant1=rla4 vhf_preamp=true ftdi_dll=C:\\RSR200\\FTD3XXWU.dll\n"
+                 "  digital_gain=<dB> fixes the digital gain (default: automatic).\n"
+                 "Settings are also read from rsr200.conf, section [rsr200_tcp].\n",
+                 RSR200_VERSION);
+}
+
+bool parseOptions(int argc, char **argv, Options &o)
+{
+    for (int i = 1; i < argc; i++) {
+        std::string a = argv[i];
+        if ((a == "-a" || a == "-p") && i + 1 < argc) {
+            std::string v = argv[++i];
+            if (a == "-a") o.address = v;
+            else o.port = std::atoi(v.c_str());
+        } else if (a == "-h" || a == "--help" || a == "/?") {
+            return false;
+        } else if (a.find('=') != std::string::npos) {
+            size_t eq = a.find('=');
+            o.args[a.substr(0, eq)] = a.substr(eq + 1);
+        } else {
+            std::fprintf(stderr, "Unknown argument: %s\n", a.c_str());
+            return false;
+        }
+    }
+    return o.port > 0 && o.port < 65536;
+}
+
+std::string argOf(const Args &args, const char *key)
+{
+    auto it = args.find(key);
+    return it == args.end() ? std::string() : it->second;
+}
+
+bool sendAll(socket_t s, const uint8_t *p, size_t n)
+{
+    while (n > 0) {
+        int sent = ::send(s, reinterpret_cast<const char *>(p), int(std::min<size_t>(n, 1 << 20)), 0);
+        if (sent <= 0) return false;
+        p += sent;
+        n -= size_t(sent);
+    }
+    return true;
+}
+
+bool recvAll(socket_t s, uint8_t *p, size_t n)
+{
+    while (n > 0) {
+        int got = ::recv(s, reinterpret_cast<char *>(p), int(n), 0);
+        if (got <= 0) return false;
+        p += got;
+        n -= size_t(got);
+    }
+    return true;
+}
+
+uint32_t be32(const uint8_t *p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
+
+void putBe32(uint8_t *p, uint32_t v)
+{
+    p[0] = uint8_t(v >> 24);
+    p[1] = uint8_t(v >> 16);
+    p[2] = uint8_t(v >> 8);
+    p[3] = uint8_t(v);
+}
+
+} // namespace
+
+// Changes the sample rate by a small factor. The ADC clock can be set in
+// 0.1 MHz steps only, so 2.048 MSps comes out as 2.04844 MSps (131.1 MHz / 64).
+// DAB decoders want the exact rate. Cubic (Catmull-Rom) interpolation of the
+// complex samples; the history makes the blocks join without a gap.
+class Resampler {
+public:
+    // in/out: input and output sample rate
+    void setRates(double in, double out) { _step = out > 0 ? in / out : 1.0; }
+    double step() const { return _step; }
+
+    // in: n interleaved I/Q samples; out: the resampled ones
+    const float *process(const float *in, size_t n, size_t &outN)
+    {
+        const double step = _step;
+        if (std::fabs(step - 1.0) < 1e-9) {
+            outN = n;
+            return in;
+        }
+        _buf.resize((3 + n) * 2);
+        std::memcpy(_buf.data(), _hist, sizeof(_hist));
+        std::memcpy(_buf.data() + 6, in, n * 2 * sizeof(float));
+        const size_t total = 3 + n;
+        _out.clear();
+        while (_pos + 2 < double(total)) {
+            size_t i = size_t(_pos);
+            float t = float(_pos - double(i));
+            for (int c = 0; c < 2; c++) {
+                float y0 = _buf[(i - 1) * 2 + c], y1 = _buf[i * 2 + c], y2 = _buf[(i + 1) * 2 + c], y3 = _buf[(i + 2) * 2 + c];
+                float a = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
+                float b = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+                float d = -0.5f * y0 + 0.5f * y2;
+                _out.push_back(((a * t + b) * t + d) * t + y1);
+            }
+            _pos += step;
+        }
+        std::memcpy(_hist, _buf.data() + (total - 3) * 2, sizeof(_hist));
+        _pos -= double(total - 3);
+        outN = _out.size() / 2;
+        return _out.data();
+    }
+
+private:
+    std::atomic<double> _step{1.0};
+    double _pos = 1.0;
+    float _hist[6] = {0, 0, 0, 0, 0, 0};
+    std::vector<float> _buf, _out;
+};
+
+// One client connection: applies its commands to the receiver.
+class Session {
+public:
+    Session(Receiver &rx, const Args &args) : _rx(rx), _fixedInput(!argOf(args, "input1").empty() || !argOf(args, "antenna").empty())
+    {
+        std::string dg = argOf(args, "digital_gain");
+        if (!dg.empty()) {
+            _autoGain = false;
+            _digitalGainDb = std::atof(dg.c_str());
+        }
+    }
+
+    // Handles one 5-byte command.
+    void command(uint8_t cmd, uint32_t param)
+    {
+        try {
+            switch (cmd) {
+            case 0x01: setFrequency(double(param)); break;
+            case 0x02: setRate(double(param)); break;
+            case 0x03: break; // gain mode: the gain is always set by the client or the AGC below
+            case 0x04: setTunerGain(int32_t(param) / 10.0); break;
+            case 0x0d: // gain by index
+                if (param < R820T_GAIN_COUNT) setTunerGain(R820T_GAINS[param]);
+                break;
+            case 0x0e: // bias tee: +12 V on the input in use
+                _rx.writeSetting(_rx.antenna() == "HF2" ? "ant2" : "ant1", param ? "12v" : "off");
+                logLine("antenna power %s", param ? "on" : "off");
+                break;
+            case 0x05: // frequency correction: the RSR200's clock is GPS controlled
+            case 0x06: // IF gain
+            case 0x07: // test mode
+            case 0x08: // RTL AGC
+            case 0x09: // direct sampling
+            case 0x0a: // offset tuning
+            case 0x0b: // RTL xtal
+            case 0x0c: // tuner xtal
+                break;
+            default: logLine("command 0x%02x (%u) ignored", cmd, param); break;
+            }
+        } catch (const std::exception &e) {
+            logLine("ERROR: command 0x%02x: %s", cmd, e.what());
+        }
+    }
+
+    // Converts float I/Q (full scale 1.0) to unsigned 8 bit with the digital gain.
+    void toU8(const float *in, size_t samples, std::vector<uint8_t> &out)
+    {
+        out.resize(samples * 2);
+        float g = float(std::pow(10.0, _digitalGainDb.load() / 20.0) * 127.0);
+        double power = 0;
+        for (size_t i = 0; i < samples * 2; i++) {
+            float v = in[i] * g;
+            power += double(v) * v;
+            long q = std::lround(v + 127.5f);
+            out[i] = uint8_t(std::min(255L, std::max(0L, q)));
+        }
+        if (_autoGain && samples > 0) {
+            // Keep the RMS at about 1/5 of full scale: room for OFDM peaks,
+            // well above the 8-bit noise floor. Slow, at most 1 dB per block.
+            double rms = std::sqrt(power / double(samples * 2)) / 127.0;
+            if (rms > 0) {
+                double errDb = 20 * std::log10(0.2 / rms);
+                double step = std::max(-1.0, std::min(1.0, errDb * 0.1));
+                _digitalGainDb = std::max(-10.0, std::min(80.0, _digitalGainDb.load() + step));
+            }
+        }
+    }
+
+    Resampler resampler;
+
+    void setRate(double rate)
+    {
+        _rx.setSampleRate(rate);
+        resampler.setRates(_rx.sampleRate(), rate);
+        logLine("sample rate %.6f MSps: the RSR200 runs at %.6f MSps%s", rate / 1e6, _rx.sampleRate() / 1e6,
+                std::fabs(resampler.step() - 1.0) > 1e-9 ? ", resampled to the exact rate" : "");
+    }
+
+private:
+    void setFrequency(double hz)
+    {
+        if (!_fixedInput) {
+            bool vhf = hz >= VHF_FROM_HZ;
+            if (vhf != (_rx.readSetting("input1") == "vhf")) {
+                _rx.writeSetting("input1", vhf ? "vhf" : "hf1");
+                logLine("input %s", vhf ? "VHF" : "HF1");
+            }
+        }
+        _rx.setFrequency(hz);
+        logLine("frequency %.6f MHz%s", hz / 1e6, hz > 150e6 ? " (above the RSR200's specified 150 MHz)" : "");
+    }
+
+    // The client's tuner gain 0 .. 49.6 dB sets the ATT, -28 .. +7 dB.
+    void setTunerGain(double dB)
+    {
+        double att = std::max(double(GAIN_MIN_DB), std::min(double(GAIN_MAX_DB), GAIN_MIN_DB + dB));
+        _rx.setGain(std::round(att));
+        logLine("gain %.1f dB -> ATT %+d dB", dB, int(std::round(att)));
+    }
+
+    Receiver &_rx;
+    bool _fixedInput;
+    bool _autoGain = true;
+    std::atomic<double> _digitalGainDb{30.0};
+};
+
+int main(int argc, char **argv)
+{
+    Options opt;
+    if (!parseOptions(argc, argv, opt)) {
+        usage();
+        return 2;
+    }
+    logLine("rsr200_tcp %s", RSR200_VERSION);
+
+    ConfigFile cfg = loadConfig(configPath(argOf(opt.args, "config")));
+    std::string added;
+    Args args = mergeConfig(opt.args, cfg, added);
+    if (cfg.found) {
+        for (const auto &w : cfg.warnings) logLine("WARNING: %s, %s", cfg.path.c_str(), w.c_str());
+        logLine("settings file %s: %s", cfg.path.c_str(), added.empty() ? "nothing to add" : added.c_str());
+    }
+    // rtl_tcp clients ask for exact rates such as 2.048 MSps: move the ADC clock.
+    if (!args.count("auto_clock")) args["auto_clock"] = "true";
+    // 8 bit go out; 16 bit on USB are plenty and halve the USB load.
+    if (!args.count("bits")) args["bits"] = "16";
+
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        logLine("ERROR: WSAStartup failed");
+        return 1;
+    }
+#endif
+
+    std::unique_ptr<Receiver> rx;
+    try {
+        std::string index = argOf(args, "usb_index");
+        auto transport = openUsb(argOf(args, "serial"), index.empty() ? 0 : std::atoi(index.c_str()), argOf(args, "ftdi_dll"));
+        rx.reset(new Receiver(std::move(transport), args, receiverLog));
+    } catch (const std::exception &e) {
+        logLine("ERROR: %s", e.what());
+        return 1;
+    }
+    logLine("RSR200 serial %04u, firmware %s", unsigned(rx->serial()), rx->firmwareText().c_str());
+
+    socket_t listener = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listener == BAD_SOCKET) {
+        logLine("ERROR: socket() failed");
+        return 1;
+    }
+    int yes = 1;
+    ::setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
+    sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(uint16_t(opt.port));
+    if (::inet_pton(AF_INET, opt.address.c_str(), &addr.sin_addr) != 1) {
+        logLine("ERROR: invalid address %s", opt.address.c_str());
+        return 1;
+    }
+    if (::bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || ::listen(listener, 1) != 0) {
+        logLine("ERROR: cannot listen on %s:%d (is another rtl_tcp server running?)", opt.address.c_str(), opt.port);
+        return 1;
+    }
+    logLine("listening on %s:%d - in welle.io choose rtl_tcp with this address and port", opt.address.c_str(), opt.port);
+
+    for (;;) {
+        sockaddr_in peer;
+        socklen_t peerLen = sizeof(peer);
+        socket_t client = ::accept(listener, reinterpret_cast<sockaddr *>(&peer), &peerLen);
+        if (client == BAD_SOCKET) continue;
+        char peerText[64] = "?";
+        ::inet_ntop(AF_INET, &peer.sin_addr, peerText, sizeof(peerText));
+        logLine("client %s connected", peerText);
+        ::setsockopt(client, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&yes), sizeof(yes));
+
+        uint8_t header[12] = {'R', 'T', 'L', '0'};
+        putBe32(header + 4, TUNER_R820T);
+        putBe32(header + 8, R820T_GAIN_COUNT);
+        Session session(*rx, args);
+        session.setRate(2.048e6);
+        std::atomic<bool> alive{sendAll(client, header, sizeof(header))};
+
+        std::thread commands([&]() {
+            uint8_t c[5];
+            while (alive && recvAll(client, c, sizeof(c))) session.command(c[0], be32(c + 1));
+            alive = false;
+        });
+
+        try {
+            rx->activate();
+            const size_t block = 16384;
+            std::vector<float> iq(block * 2);
+            std::vector<uint8_t> out;
+            while (alive) {
+                int n = rx->read(iq.data(), block, Format::CF32, 200000);
+                if (n == READ_TIMEOUT) continue;
+                if (n == READ_OVERFLOW) {
+                    logLine("WARNING: samples lost (USB or client too slow)");
+                    continue;
+                }
+                if (n <= 0) continue;
+                size_t m = 0;
+                const float *res = session.resampler.process(iq.data(), size_t(n), m);
+                session.toU8(res, m, out);
+                if (!sendAll(client, out.data(), out.size())) alive = false;
+            }
+        } catch (const std::exception &e) {
+            logLine("ERROR: %s", e.what());
+            alive = false;
+        }
+        try {
+            rx->deactivate();
+        } catch (...) {
+        }
+#ifdef _WIN32
+        ::shutdown(client, SD_BOTH);
+#else
+        ::shutdown(client, SHUT_RDWR);
+#endif
+        CLOSESOCK(client);
+        commands.join();
+        logLine("client %s disconnected", peerText);
+    }
+}

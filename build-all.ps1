@@ -1,5 +1,6 @@
 # Builds and installs the RSR200 driver for every program you use, in one go:
-# OnAir-SDR (MSYS2 UCRT64), SDRangel, FoxSDR and SDR++ (Visual Studio).
+# OnAir-SDR (MSYS2 UCRT64), SDRangel, FoxSDR and SDR++ (Visual Studio), and
+# rsr200_tcp.exe, the rtl_tcp server for welle.io.
 #
 # The folders come from build-all.json next to this script (copy
 # build-all.example.json and edit it). A program whose folder is empty or
@@ -18,7 +19,7 @@ param(
     [string[]]$Only = @()
 )
 $ErrorActionPreference = "Stop"
-# -Only onair,sdrpp arrives as one string through powershell -File.
+# -Only onair,sdrpp (names: onair, sdrangel, foxsdr, sdrpp, rtltcp) arrives as one string through powershell -File.
 $Only = @($Only | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ -ne "" })
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($Config -eq "") { $Config = Join-Path $root "build-all.json" }
@@ -93,6 +94,14 @@ $sdrpp = Get-Setting "SDRpp"
 if ($sdrpp -and (Wanted "sdrpp")) {
     Run-Step "SDR++" {
         & (Join-Path $root "sdrpp\build-sdrpp-module.ps1") -Vcpkg (Get-Setting "Vcpkg" "C:\vcpkg") -SdrppRef (Get-Setting "SdrppRef" "master") -SdrppInstall $sdrpp
+    }
+}
+
+# --- welle.io (and other rtl_tcp clients): rsr200_tcp.exe, an rtl_tcp server ---
+$rtltcp = Get-Setting "RtlTcp"
+if ($rtltcp -and (Wanted "rtltcp")) {
+    Run-Step "rsr200_tcp" {
+        & (Join-Path $root "tools\rsr200_tcp\build-rsr200-tcp.ps1") -Install $rtltcp -FtdiDll (Get-Setting "FtdiDll") -WelleIo (Get-Setting "WelleIo")
     }
 }
 

@@ -146,14 +146,16 @@ there, one program after the other, and prints a summary at the end:
        "FtdiDll": "C:\\radio\\FoxSDR\\FTD3XXWU.dll",
        "SDRpp": "C:\\radio\\sdrpp_windows_x64",
        "Vcpkg": "C:\\vcpkg",
-       "SdrppRef": "master"
+       "SdrppRef": "master",
+       "RtlTcp": "C:\\radio\\rsr200_tcp",
+       "WelleIo": "C:\\radio\\welle.io"
    }
    ```
 
    Leave a program out (or empty) to skip it. Then double-click it again.
 
 To build only some programs: `build-all.cmd -Only onair,sdrpp` (names: onair,
-sdrangel, foxsdr, sdrpp). The OnAir build runs `build-msys2.sh` in MSYS2's
+sdrangel, foxsdr, sdrpp, rtltcp). The OnAir build runs `build-msys2.sh` in MSYS2's
 UCRT64 shell by itself; you do not need to open that shell.
 
 ## Build
@@ -396,6 +398,58 @@ into `lib\SoapySDR\modules<ABI>` (creating that folder). Writing to
 4. In SDRangel, add an Rx device and pick **SoapySDR ... Reuter RSR200**. The input
    (antenna), ATT gain, sample rate and the settings (inputs, antennas, VHF preamp,
    ADC clock, ...) are in the SoapySDR device panel.
+
+## welle.io and other rtl_tcp programs
+
+[welle.io](https://www.welle.io) (a DAB/DAB+ receiver) has no SoapySDR in its
+Windows build; it takes RTL-SDR, Airspy and **rtl_tcp**. `rsr200_tcp.exe` serves
+the RSR200 as an rtl_tcp server, so welle.io (or any other rtl_tcp client) can use it
+as it is.
+
+**Range:** DAB Band III is 174 - 240 MHz, but the RSR200 is specified for VHF only
+up to 150 MHz. The driver tunes above that (in a higher Nyquist zone of the ADC),
+but whether a DAB signal comes through the VHF input depends on the receiver's
+input filter. That has not been tried yet.
+
+What it does:
+
+* It listens on 127.0.0.1:1234 (`-a 0.0.0.0` for other computers, `-p` for
+  another port) and announces itself as an R820T dongle with 29 gains.
+* The client's gain 0 - 49.6 dB sets the ATT, -28 .. +7 dB. On top of that,
+  a slow digital gain keeps the 8-bit stream at a good level
+  (`digital_gain=<dB>` fixes it instead).
+* Frequencies from 66 MHz use the VHF input, lower ones HF1 (`input1=...` on the
+  command line fixes the input). The bias tee command switches +12 V on the input
+  in use.
+* The ADC clock can only be set in 0.1 MHz steps, so 2.048 MSps comes out as
+  2.04844 MSps (131.1 MHz / 64). `rsr200_tcp` resamples to the exact rate the
+  client asks for.
+* Further settings as `key=value` on the command line (as in the device string,
+  e.g. `vhf_preamp=true`, `ftdi_dll=C:\RSR200\FTD3XXWU.dll`), or in the
+  [settings file](#settings-file) under `[rsr200_tcp]`.
+
+### Build
+
+With Visual Studio 2022 (Build Tools) and CMake; it needs no SoapySDR or vcpkg.
+In PowerShell, in `tools\rsr200_tcp`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build-rsr200-tcp.ps1 -Install C:\radio\rsr200_tcp -FtdiDll C:\RSR200\FTD3XXWU.dll -WelleIo C:\radio\welle.io
+```
+
+It builds `rsr200_tcp.exe` (no Visual C++ runtime needed) and copies it with
+`FTD3XXWU.dll` into the `-Install` folder. With `-WelleIo` it also writes
+`start-welle-io.cmd` there, which starts the server in its own window and then
+welle.io. `build-all.cmd` does the same with `RtlTcp` and `WelleIo` set.
+
+### Use
+
+1. Close the other programs that use the RSR200.
+2. Run `start-welle-io.cmd` (or start `rsr200_tcp.exe` yourself).
+3. In welle.io, once: **Settings > Hardware**, choose **rtl_tcp**, address
+   `127.0.0.1`, port `1234`. Then scan or pick a channel.
+
+The server window logs the frequency, gain and sample rate the client sets.
 
 ## Test without OnAir
 

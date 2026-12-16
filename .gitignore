@@ -14,3 +14,5 @@ sdrangel/out/
 foxsdr/work/
 foxsdr/out/
 build-all.json
+tools/rsr200_tcp/work/
+tools/rsr200_tcp/out/
