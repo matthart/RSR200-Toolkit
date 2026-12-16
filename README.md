@@ -63,7 +63,7 @@ the sections below.
 | | |
 |---|---|
 | Inputs ("antenna") | `HF1` (default), `VHF`, `HF2` |
-| Frequency | 0 - 250 MHz is accepted; the RSR200 is specified for 1 kHz - 66 MHz (HF1/HF2) and 66 - 150 MHz (VHF) |
+| Frequency | 0 - 250 MHz. The RSR200 covers 1 kHz to about 250 MHz: HF1/HF2 up to 66 MHz, VHF above (above half the ADC clock in a higher Nyquist zone) |
 | Sample rates | ADC clock / 2, 4, 8, 16, 32, 64. At the default 125 MHz that is 62.5, 31.25, 15.625, 7.8125, 3.90625 and 1.953125 MSps. With the `auto_clock` setting the ADC clock moves to reach the rate asked for |
 | Gain | one element `ATT`, -28 to +7 dB in 1 dB steps (the RSR200's attenuator, 0 dB = attenuator value 7). It sets the channel you listen to: channel 2 for HF2, else channel 1. `gain1`/`gain2` set each channel |
 | Sample width | 24 bit up to about 33 MSps, 16 bit above it (setting `bits`) |
@@ -421,10 +421,9 @@ Windows build; it takes RTL-SDR, Airspy and **rtl_tcp**. `rsr200_tcp.exe` serves
 the RSR200 as an rtl_tcp server, so welle.io (or any other rtl_tcp client) can use it
 as it is.
 
-**Range:** DAB Band III is 174 - 240 MHz, but the RSR200 is specified for VHF only
-up to 150 MHz. The driver tunes above that (in a higher Nyquist zone of the ADC),
-but whether a DAB signal comes through the VHF input depends on the receiver's
-input filter. That has not been tried yet.
+**Range:** DAB Band III is 174 - 240 MHz, within the RSR200's range of about
+250 MHz on the VHF input. With the ADC clock of 131.1 MHz for 2.048 MSps, these
+frequencies lie in the 3rd and 4th Nyquist zone; the driver handles that.
 
 What it does:
 

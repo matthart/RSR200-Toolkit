@@ -305,7 +305,7 @@ private:
             }
         }
         _rx.setFrequency(hz);
-        logLine("frequency %.6f MHz%s", hz / 1e6, hz > 150e6 ? " (above the RSR200's specified 150 MHz)" : "");
+        logLine("frequency %.6f MHz%s", hz / 1e6, hz > 250e6 ? " (above the RSR200's range of about 250 MHz)" : "");
     }
 
     // The client's tuner gain 0 .. 49.6 dB sets the ATT, -28 .. +7 dB.

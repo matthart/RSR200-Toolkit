@@ -35,7 +35,7 @@ ConfigManager config;
 
 namespace {
 
-const char *INPUT1_TXT = "HF1 (0-66 MHz)\0VHF (66-150 MHz)\0";
+const char *INPUT1_TXT = "HF1 (0-66 MHz)\0VHF (66-250 MHz)\0";
 const char *const INPUT1[] = {"hf1", "vhf"};
 const char *INPUT2_TXT = "CH1 (same signal)\0HF2\0";
 const char *const INPUT2[] = {"ch1", "hf2"};

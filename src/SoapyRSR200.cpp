@@ -132,7 +132,7 @@ std::vector<std::string> SoapyRSR200::listFrequencies(const int, const size_t) c
 
 SoapySDR::RangeList SoapyRSR200::getFrequencyRange(const int, const size_t, const std::string &) const
 {
-    // Specified: 1 kHz - 66 MHz (HF1/HF2), 66 - 150 MHz (VHF); usable to about 250 MHz in higher Nyquist zones.
+    // 1 kHz to about 250 MHz (manual: HF1/HF2 up to 66 MHz, VHF from 66 MHz; higher Nyquist zones above half the ADC clock).
     return {SoapySDR::Range(0, 250e6)};
 }
 
@@ -227,7 +227,7 @@ SoapySDR::ArgInfoList SoapyRSR200::getSettingInfo() const
     // ---- Channel 1
     a = {};
     a.key = "input1"; a.name = "CH1 input"; a.type = SoapySDR::ArgInfo::STRING; a.value = "hf1";
-    a.options = {"hf1", "vhf"}; a.optionNames = {"HF1 (0-66 MHz)", "VHF (66-150 MHz)"};
+    a.options = {"hf1", "vhf"}; a.optionNames = {"HF1 (0-66 MHz)", "VHF (66-250 MHz)"};
     l.push_back(a);
 
     a = {};
