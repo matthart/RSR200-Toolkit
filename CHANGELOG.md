@@ -1,0 +1,24 @@
+# Changelog
+
+Versions follow [Semantic Versioning](https://semver.org). The version is set in
+`CMakeLists.txt` (`project(... VERSION ...)`) and `src/Version.hpp`.
+
+## 1.0.0 - 2026-12-16
+
+First public release.
+
+* SoapySDR driver `rsr200` for the Reuter RSR200(B), firmware 2.25, over USB
+  (FTDI FT601, D3XX library loaded at run time).
+* Builds for OnAir-SDR (SoapySDR 0.8, MSYS2 UCRT64), SDRangel (SoapySDR 0.8-3,
+  MSVC) and as a native SDR++ source module.
+* Inputs HF1, VHF and HF2; sample rates ADC clock / 2 ... / 64; 16 or 24 bit.
+* Per channel: input, antenna (Off, +12 V, RLA4), RLA4 direction in 15 degree
+  steps and ATT. VHF preamp, auto ATT, ADC clock, GPS clock control, I/Q swap.
+* ADC combining: Parallel, Serial (lower/upper), Diversity with magnitude and
+  phase, and CH2 alone (Separate).
+* Sensors: temperature, GPS correction, overload per channel, auto ATT, lost
+  and dropped packets.
+* Tested on a real RSR200 with an RLA4 in OnAir-SDR 5.2, SDRangel 8.3.0 and
+  SDR++ 1.3.2 (partial test).
+* Known issue in OnAir-SDR 5.2: a setting set back to its default is not sent
+  to a running radio (adswill/OnAir-SDR#945); stop and start the radio.

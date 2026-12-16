@@ -1,0 +1,13 @@
+build*/
+b8*/
+bsa/
+bt/
+out/
+deps/
+sdrpp/work/
+sdrpp/out/
+sdrangel/work/
+sdrangel/out/
+*.dll
+*.exe
+*.log

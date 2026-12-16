@@ -1,0 +1,335 @@
+# SoapyRSR200: Reuter RSR200 for SoapySDR (OnAir-SDR, SDRangel and SDR++)
+
+A [SoapySDR](https://github.com/pothosware/SoapySDR) driver module for the
+Reuter RSR200(B) direct-sampling receiver, so that SoapySDR programs such as
+[OnAir](https://on-air.dev) can use it. It talks to the receiver over **USB**
+through FTDI's own D3XX library, the one Reuter's ExtIO DLL uses. It does not
+use the ExtIO DLL.
+
+It also contains a native module for [SDR++](https://www.sdrpp.org), which
+shares the receiver code with the SoapySDR driver.
+
+It was written from Reuter's protocol description *Datenprotokolle RSR200*,
+issue 0.52, for **firmware 2.25**. Its automatic tests run against a simulated
+RSR200.
+
+**Version 1.0.0** (see [CHANGELOG.md](CHANGELOG.md)). The driver reports its
+version as `driver_version` in the hardware info (`SoapySDRUtil --probe`) and
+in the log line when the receiver opens.
+
+### Tested with
+
+It was tested on Windows with a real Reuter RSR200 (firmware 2.25) and a
+Reuter RLA4 loop antenna in these programs:
+
+| Program | Version |
+|---|---|
+| OnAir-SDR | 5.2 |
+| SDRangel | 8.3.0 |
+| SDR++ | 1.3.2 |
+
+That test was partial: receiving on HF1 and VHF, the antenna power, the RLA4
+and the settings were tried; HF2, diversity and every sample rate were not.
+Please open an issue if something does not work with your receiver.
+
+## Download
+
+Ready-built DLLs for Windows x64 are on the
+[Releases](https://github.com/r0tw4n9/SoapyRSR200/releases) page:
+
+| File | For | Copy to |
+|---|---|---|
+| `librsr200Support.dll` | OnAir-SDR (SoapySDR 0.8, MinGW) | `<OnAir folder>\lib\SoapySDR\modules0.8` |
+| `rsr200Support.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
+| `rsr200_source.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
+
+All three also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
+[Install for OnAir](#install-for-onair), step 1). To build them yourself, see
+the sections below.
+
+## What works
+
+| | |
+|---|---|
+| Inputs ("antenna") | `HF1` (default), `VHF`, `HF2` |
+| Frequency | 0 - 250 MHz is accepted; the RSR200 is specified for 1 kHz - 66 MHz (HF1/HF2) and 66 - 150 MHz (VHF) |
+| Sample rates | ADC clock / 2, 4, 8, 16, 32, 64. At the default 125 MHz that is 62.5, 31.25, 15.625, 7.8125, 3.90625 and 1.953125 MSps. With the `auto_clock` setting the ADC clock moves to reach the rate asked for |
+| Gain | one element `ATT`, -28 to +7 dB in 1 dB steps (the RSR200's attenuator, 0 dB = attenuator value 7). It sets the channel you listen to: channel 2 for HF2, else channel 1. `gain1`/`gain2` set each channel |
+| Sample width | 24 bit up to about 33 MSps, 16 bit above it (setting `bits`) |
+| Stream formats | CF32 and CS16, one RX channel |
+| Sensors | `temperature`, `gps_correction`, `overload`, `overload1`, `overload2`, `auto_att_active`, `lost_packets`, `dropped_packets` |
+
+Settings (in OnAir: **Radio settings**, in this order):
+
+| Key | Shown as | Values | |
+|---|---|---|---|
+| `input1` | CH1 input | hf1 / vhf | Input of channel 1 |
+| `vhf_preamp` | CH1 VHF preamp | true / false | The 24 dB VHF preamplifier |
+| `ant1` | CH1 antenna | off / 12v / rla4 | Control unit 1, on HF1 or VHF (whichever channel 1 uses): off, plain +12 V, or RLA4 (+12 V with direction data) |
+| `rla4_dir1` | CH1 RLA4 direction | 0 - 180 (degrees) | Direction of an RLA4 on channel 1's input, in 15 degree steps in the program menus (any value works in a device string). Reaches the antenna after about 0.1 s |
+| `gain1` | CH1 ATT | -28 - 7 (dB) | ATT of channel 1 |
+| `input2` | CH2 input | ch1 / hf2 | Channel 2 on channel 1's signal (default) or on HF2 |
+| `dsp_mode` | CH2 ADC combining | parallel / serial_lower / serial_upper / diversity / separate | Par, SerL, SerU, Div of the RSR200 panel; separate = channel 2 alone |
+| `div_magnitude` | CH2 diversity magnitude | 0.000 - 8.000 | Diversity: channel 2 is multiplied by this before it is added (1.000 = unchanged) |
+| `div_phase` | CH2 diversity phase | -180.00 - 180.00 (degrees) | Diversity: phase of channel 2 |
+| `ant2` | CH2 antenna | off / 12v / rla4 | Control unit 2, always on HF2 |
+| `rla4_dir2` | CH2 RLA4 direction | 0 - 180 (degrees) | As `rla4_dir1`, for HF2 |
+| `gain2` | CH2 ATT | -28 - 7 (dB) | ATT of channel 2. While channel 2 is on channel 1's signal in Par/SerL/SerU, it follows `gain1` |
+| `adc_clock` | ADC clock | 70.0 - 200.0 (MHz) | Default 125.0. It decides the Nyquist zones (see the RSR200 manual, 5.1) |
+| `auto_clock` | Exact sample rates | true / false | Change the ADC clock to hit the sample rate exactly (default false) |
+| `bits` | Sample width | auto / 16 / 24 | Sample width on USB |
+| `auto_att` | Auto attenuator threshold | 0 - 5 | 0 = off, 1..5 = -6 .. -30 dB threshold. When on, all data is 12 dB lower |
+| `gps_control` | GPS clock control | true / false | GPS correction of the ADC clock (default on) |
+| `iq_swap` | Swap I and Q | true / false | Mirror the spectrum, only if signals appear on the wrong side |
+
+Still accepted in device strings, but not listed: `antenna_power=true` (= `ant1=12v`,
+or `ant2=12v` while receiving HF2 alone) and `div_input2` (= `input2`).
+
+The SoapySDR "antenna" (HF1, VHF, HF2) is a shortcut: HF1 and VHF set `input1`
+and leave CH2 alone mode; HF2 sets `input2=hf2` and `dsp_mode=separate`.
+
+### Antenna diversity
+
+Set `input2=hf2` and `dsp_mode=diversity`. The RSR200 then adds channel 2
+(HF2) to channel 1 (HF1 or VHF) in its own hardware and sends one stream. With
+`input2=ch1` the same setting makes a variable notch filter (manual 6.4). To null an interfering signal (manual 5.4.2):
+
+1. Bring the interferer to about the same level in both channels with `gain1`
+   and `gain2` (to compare, switch between parallel and "CH2 alone").
+2. In diversity mode, set `div_phase` near 180 and turn it until the
+   interferer is weakest, then trim `div_magnitude` around 1.000. Alternate
+   between the two in small steps.
+
+The best phase can change after a restart of the RSR200 or a change of the ADC
+clock (manual 6.4).
+
+Not done yet: LAN (TCP/UDP), both channels as two streams at once, control data
+for RFA2 and RAP1/RAP2 (only off, +12 V and RLA4 are offered), firmware update.
+Use Reuter's own software for a firmware update.
+
+## Build
+
+You need Windows 10/11, 64 bit. The module must be built with the same
+toolchain as OnAir's Windows build (MSYS2 **UCRT64**) and for the same SoapySDR
+ABI. OnAir brings its own **SoapySDR 0.8** (its log says "SoapySDR 0.8.0"), so
+the script builds SoapySDR 0.8.1 (same ABI "0.8" and device interface) into
+`deps/` and the module against it. MSYS2's own soapysdr package is 0.9 and does
+**not** fit OnAir. A module built with Visual Studio or PothosSDR will not load
+either.
+
+1. Install MSYS2 from <https://www.msys2.org>.
+2. Open **MSYS2 UCRT64** from the Start menu (not "MSYS2 MSYS", not "MINGW64").
+3. Go to this folder and run the build script:
+
+   ```sh
+   cd /c/Users/<you>/Desktop/SoapyRSR200
+   ./build-msys2.sh
+   ```
+
+   It installs git, the compiler and CMake with pacman, builds SoapySDR 0.8.1,
+   builds the module, runs the tests and puts `librsr200Support.dll` into `out/`.
+   For a program that uses SoapySDR 0.9, run `SOAPY_VERSION=0.9.0 ./build-msys2.sh`.
+
+If the folder is in a GitHub repository, `.github/workflows/windows.yml` builds
+the same DLL there and offers it for download under the workflow run.
+
+## Install for OnAir
+
+1. **FTDI library (64 bit).** The RSR200 must already work with Reuter's
+   software, with the USB driver "FTDI SuperSpeed-FIFO Bridge". OnAir is a
+   64-bit program, but the `FTD3XXWU.dll` next to HDSDR belongs to Reuter's
+   32-bit ExtIO DLL and is most likely 32 bit too. Get the **x64**
+   `FTD3XXWU.dll` from FTDI's D3XX driver page
+   (<https://ftdichip.com/drivers/d3xx-drivers/>) and copy it next to
+   `OnAir.exe`. With the old driver ("FTDI FT601 USB 3.0 Bridge Device"), use the
+   x64 `FTD3XX.dll` instead. If OnAir's log says "Windows error 193", the DLL is
+   the 32-bit one.
+2. **The module.** Copy `out\librsr200Support.dll` into OnAir's own module
+   folder, `<OnAir folder>\lib\SoapySDR\modules0.8` (next to
+   `libremoteSupport.dll`), and start OnAir again. Setting
+   `SOAPY_SDR_PLUGIN_PATH` did not work with OnAir in the first test.
+3. **Close HDSDR** or anything else that uses the RSR200: only one program can
+   open it.
+4. In OnAir the receiver appears in the source list as **Reuter RSR200 [serial]**.
+   If it does not, use the SoapySDR device string `driver=rsr200`.
+5. The RSR200's own settings (inputs, antennas, RLA4 direction, ATT, ADC
+   combining, ...) are in OnAir's left panel under **Radio settings**
+   ("Radioeinstellungen" in German). The section is collapsed at first, so it
+   is easy to miss:
+
+   ![OnAir radio settings for the RSR200](docs/onair-radio-settings.png)
+
+### Known OnAir bug: setting a value back to its default
+
+OnAir 5.2 does not send a radio setting to a running receiver when it is set
+back to its default value. For example, CH1 antenna `RLA4` → `Off` leaves the
+antenna power on, and CH1 input `VHF` → `HF1` stays on VHF. Stop the radio and
+start it again: OnAir then sends all settings. This is reported as
+[adswill/OnAir-SDR#945](https://github.com/adswill/OnAir-SDR/issues/945).
+SDR++ and SDRangel are not affected.
+
+Device arguments, for a device string such as `driver=rsr200,adc_clock=120`:
+
+| Key | |
+|---|---|
+| `serial` | FT601 serial number, if more than one FT60x device is attached |
+| `usb_index` | open the n-th FT60x device instead |
+| `ftdi_dll` | file name or full path of the FTDI DLL, e.g. `C:\RSR200\FTD3XXWU.dll` |
+| `antenna` | `HF1`, `VHF` or `HF2` |
+| `gain` | ATT in dB, -28 .. 7 |
+| any setting above | e.g. `ant1=12v`, `vhf_preamp=true`, `adc_clock=120`; applied when the device opens |
+
+Example for an active antenna on HF1 that needs +12 V:
+`driver=rsr200,input1=hf1,ant1=12v`
+
+Example with an RLA4 on HF1 turned to 90 degrees:
+`driver=rsr200,antenna=HF1,ant1=rla4,rla4_dir1=90`
+
+Example for diversity with an RLA4 on HF1 and a +12 V antenna on HF2:
+`driver=rsr200,input1=hf1,ant1=rla4,input2=hf2,ant2=12v,dsp_mode=diversity,div_phase=180`
+
+## SDR++
+
+Current SDR++ releases no longer include SoapySDR support, so the `sdrpp/`
+folder has a native SDR++ source module, `rsr200_source`. It uses the same
+RSR200 code as the SoapySDR driver (`src/Receiver.cpp`). It has the same
+settings, in SDR++'s source menu: device, ADC clock, sample rate, sample width,
+input (HF1/VHF/HF2), gain (ATT), antenna power +12 V, VHF preamp, ADC combining,
+auto ATT, GPS clock control and I/Q swap, plus a status line (temperature, GPS,
+overload, lost packets).
+
+An SDR++ module must be built with Visual Studio, from the same SDR++ source as
+the `sdrpp_core.dll` it loads into.
+
+### Build
+
+1. Install:
+   * Visual Studio 2022 (Community or the free Build Tools) with **Desktop development with C++**.
+     Visual Studio *Code* is a different program and does not include the C++ compiler. Quickest install:
+     `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`
+   * [CMake](https://cmake.org) and [Git](https://git-scm.com)
+   * [vcpkg](https://vcpkg.io): `git clone https://github.com/microsoft/vcpkg C:\vcpkg` then `C:\vcpkg\bootstrap-vcpkg.bat`
+   * [PothosSDR](https://downloads.myriadrf.org/builds/PothosSDR/) into `C:\Program Files\PothosSDR` (SDR++ takes its volk library from there)
+2. In PowerShell, in the `sdrpp` folder of this package:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass
+   .\build-sdrpp-module.ps1 -Vcpkg C:\vcpkg -SdrppInstall "C:\path\to\your\sdrpp"
+   ```
+
+   It installs fftw3, glfw3 and zstd with vcpkg, gets the SDR++ source, adds the
+   module, builds only the SDR++ core and `rsr200_source`, and copies
+   `rsr200_source.dll` into your SDR++ `modules` folder. `-SdrppRef` picks the
+   SDR++ version to build against (a tag or commit; default `master`, which
+   matches a recent nightly).
+
+### Use
+
+1. Copy the 64-bit `FTD3XXWU.dll` (see "Install for OnAir", step 1) next to `sdrpp.exe`.
+2. Close OnAir, HDSDR or anything else using the RSR200.
+3. Start SDR++. In **Module Manager**, add an instance of type `rsr200_source`
+   (name it e.g. "RSR200") and press **+**. Then pick **RSR200** as the source.
+4. The menu has a CH1 block (input, VHF preamp, antenna, RLA4 direction, ATT),
+   a CH2 block (input, ADC combining, antenna, RLA4 direction, ATT) and the
+   receiver settings. In **Antenna diversity** the magnitude and phase controls
+   appear, with buttons for fine steps (Ctrl+click on a slider to type a value).
+
+If SDR++ crashes when it loads the module, the module was built from a different
+SDR++ version than the one you run: build again with `-SdrppRef` set to your
+version, or run the `sdrpp.exe` from `sdrpp\work\build\Release` together with it.
+
+## SDRangel
+
+SDRangel uses SoapySDR drivers, but its Windows build brings its own
+`SoapySDR.dll`, built with Visual Studio. Current builds use SoapySDR commit
+`1667b4e` (ABI "0.8-3"), so drivers go in `lib\SoapySDR\modules0.8-3`. The
+`modules0.7` folder that the installer creates is a leftover and is not used.
+The driver must be built the same way, so it is a different DLL from the OnAir one.
+
+### Build
+
+You need Visual Studio 2022 or its Build Tools with the C++ workload (see "SDR++"
+above), CMake and Git. In PowerShell, in the `sdrangel` folder of this package:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build-sdrangel-module.ps1 -SdrangelInstall "C:\Program Files\SDRangel"
+```
+
+It reads the ABI from SDRangel's own `SoapySDR.dll`, builds the matching SoapySDR
+with Visual Studio, then the driver and its tests, and copies `rsr200Support.dll`
+into `lib\SoapySDR\modules<ABI>` (creating that folder). Writing to
+`C:\Program Files` needs an administrator PowerShell; otherwise copy
+`sdrangel\out\rsr200Support.dll` there yourself. To force a version, pass
+`-SoapyRef` with a SoapySDR tag or commit.
+
+### Use
+
+1. Copy the 64-bit `FTD3XXWU.dll` (see "Install for OnAir", step 1) next to `sdrangel.exe`.
+2. Close OnAir, SDR++, HDSDR or anything else using the RSR200.
+3. Start SDRangel with the `--soapy` option, for example a shortcut to
+   `sdrangel.exe --soapy`. Without it SDRangel does not scan SoapySDR devices at all.
+4. In SDRangel, add an Rx device and pick **SoapySDR ... Reuter RSR200**. The input
+   (antenna), ATT gain, sample rate and the settings (inputs, antennas, VHF preamp,
+   ADC clock, ...) are in the SoapySDR device panel.
+
+## Test without OnAir
+
+In the MSYS2 UCRT64 shell, with `FTD3XXWU.dll` in this folder or on the PATH.
+Use the SoapySDRUtil that the script built (0.8.1): MSYS2's own one is 0.9 and
+does not load a module built for OnAir.
+
+```sh
+export PATH="$PWD/deps/soapysdr-0.8.1/bin:$PATH" SOAPY_SDR_PLUGIN_PATH="$PWD/out"   # works for SoapySDRUtil
+SoapySDRUtil --info          # must say "ABI Version: v0.8" and list rsr200
+SoapySDRUtil --probe="driver=rsr200"
+SoapySDRUtil --args="driver=rsr200" --rate=7.8125e6 --direction=RX
+```
+
+The last command streams and prints the rate it receives; stop it with Ctrl+C.
+`--probe` lists the settings, sample rates and sensors and shows the serial
+number and firmware the receiver reported.
+
+## How it works
+
+The RSR200 streams 4096-byte USB packets from power-on (endpoint 0x82): a
+packet counter, 4080 bytes of IQ, then temperature, GPS correction, overload
+flags and one embedded reply. Commands are short binary packets written to
+endpoint 0x02, each with a 32-bit number, and the RSR200 answers inside the
+stream. The module keeps the read queue full in a thread, matches each command
+to its reply ("ping-pong", protocol 4.1), and never sends *Stream Stop* on USB,
+because that would close the RSR200's transmit endpoint.
+
+Files:
+
+* `src/RSR200Protocol.hpp`: packet layout, commands, replies, sample layouts
+* `src/Receiver.cpp`: the receiver control and IQ buffering, shared by SoapySDR and SDR++
+* `src/UsbTransport.cpp`: FTDI D3XX, loaded at run time (`src/FTD3XXLoader.*`)
+* `src/SoapyRSR200.cpp`: the SoapySDR device (a thin layer over `Receiver`)
+* `sdrpp/rsr200_source/`: the SDR++ source module, `sdrpp/build-sdrpp-module.ps1` builds it
+* `src/Registration.cpp`: device search and registration as `rsr200`
+* `tests/test_rsr200.cpp`: tests against a simulated RSR200
+
+## Assumptions to check on the real receiver
+
+* The tuning frequency is sent as the RF frequency, also above half the ADC
+  clock. The protocol says the generator wraps such values itself.
+* HF2 is read in "Separate" mode as the second of two channels, which halves the
+  highest usable rate on HF2.
+* Every FT60x device whose name does not contain "Lime" is offered as an RSR200.
+* The RLA4 direction is sent as the DIR slider position (0..232) in variable 3
+  (HF1/VHF) or 4 (HF2), with switch bits "power on" and "control". The
+  protocol manual leaves this format to the antenna's own manual; it is taken
+  from Reuter's ExtIO DLL V2.25.
+* Diversity magnitude and phase use channel 9 of the 0xB0 command as described
+  in the protocol manual (1/8192 per step, phase 0x8000 = -180 degrees).
+
+## License
+
+GNU General Public License v3.0 or later, see [LICENSE](LICENSE). The SDR++
+module links against SDR++, which is GPL-3.0, so GPL-3.0 is the license that
+fits all parts. SoapySDR itself is under the Boost Software License, which is
+compatible with it.
+
+FTDI's D3XX library is not included and not covered by this license; the driver
+loads it at run time. "Reuter", "RSR200" and "RLA4" are names of
+K&M Burkhard Reuter; this project is not affiliated with them.

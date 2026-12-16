@@ -1,0 +1,86 @@
+# Builds the RSR200 source module for SDR++ on Windows with Visual Studio.
+#
+# Needs: Visual Studio 2019 or 2022 with "Desktop development with C++",
+#        CMake, Git, vcpkg, and PothosSDR installed in C:\Program Files\PothosSDR
+#        (SDR++ takes volk from there). See README.md, "SDR++".
+#
+# Usage (PowerShell, in this folder):
+#   .\build-sdrpp-module.ps1 -Vcpkg C:\vcpkg [-SdrppRef <tag or commit>] [-SdrppInstall "C:\radio\sdrpp"]
+#
+# -SdrppRef should be the SDR++ version you run (a module must be built from the
+# same SDR++ source as the sdrpp_core.dll it is loaded into). Default: master.
+# -SdrppInstall: copies the built module into that SDR++ folder's modules\.
+param(
+    [Parameter(Mandatory = $true)][string]$Vcpkg,
+    [string]$SdrppRef = "master",
+    [string]$SdrppInstall = ""
+)
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $here            # the SoapyRSR200 folder
+$work = Join-Path $here "work"
+$src = Join-Path $work "SDRPlusPlus"
+
+if (-not (Test-Path "C:\Program Files\PothosSDR\include\volk\volk.h")) {
+    throw "PothosSDR not found in C:\Program Files\PothosSDR (SDR++ needs its volk). Install it from https://downloads.myriadrf.org/builds/PothosSDR/"
+}
+$vcpkgExe = Join-Path $Vcpkg "vcpkg.exe"
+if (-not (Test-Path $vcpkgExe)) { throw "vcpkg.exe not found in $Vcpkg" }
+
+Write-Host "== vcpkg: fftw3, glfw3, zstd"
+& $vcpkgExe install fftw3:x64-windows glfw3:x64-windows zstd:x64-windows
+if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed" }
+
+Write-Host "== SDR++ source at $SdrppRef"
+New-Item -ItemType Directory -Force $work | Out-Null
+if (-not (Test-Path $src)) {
+    git clone https://github.com/AlexandreRouma/SDRPlusPlus $src
+    if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
+}
+git -C $src fetch --tags origin
+git -C $src checkout --force $SdrppRef
+if ($LASTEXITCODE -ne 0) { throw "git checkout $SdrppRef failed" }
+git -C $src reset --hard   # undo the CMakeLists.txt change of an earlier run
+
+Write-Host "== Adding rsr200_source"
+$mod = Join-Path $src "source_modules\rsr200_source"
+if (Test-Path $mod) { Remove-Item -Recurse -Force $mod }
+Copy-Item -Recurse (Join-Path $here "rsr200_source") $mod
+$common = Join-Path $mod "common"
+New-Item -ItemType Directory -Force $common | Out-Null
+foreach ($f in "Receiver.hpp", "Receiver.cpp", "UsbTransport.cpp", "Transport.hpp", "FTD3XXLoader.hpp", "FTD3XXLoader.cpp", "RSR200Protocol.hpp", "Version.hpp") {
+    Copy-Item (Join-Path $root "src\$f") $common
+}
+
+$cm = Join-Path $src "CMakeLists.txt"
+$text = Get-Content -Raw $cm
+if ($text -notmatch "OPT_BUILD_RSR200_SOURCE") {
+    $text = $text -replace '(?m)^option\(OPT_BUILD_RTL_SDR_SOURCE', "option(OPT_BUILD_RSR200_SOURCE `"Build Reuter RSR200 Source Module`" ON)`noption(OPT_BUILD_RTL_SDR_SOURCE"
+    $text = $text -replace '(?m)^if \(OPT_BUILD_RTL_SDR_SOURCE\)', "if (OPT_BUILD_RSR200_SOURCE)`nadd_subdirectory(`"source_modules/rsr200_source`")`nendif (OPT_BUILD_RSR200_SOURCE)`n`nif (OPT_BUILD_RTL_SDR_SOURCE)"
+    Set-Content -NoNewline -Path $cm -Value $text
+}
+
+Write-Host "== Configure (only the core and rsr200_source)"
+$off = @()
+foreach ($m in [regex]::Matches($text, 'option\((OPT_BUILD_[A-Z0-9_]+)')) {
+    $name = $m.Groups[1].Value
+    if ($name -ne "OPT_BUILD_RSR200_SOURCE") { $off += "-D$name=OFF" }
+}
+$build = Join-Path $work "build"
+cmake -S $src -B $build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$Vcpkg\scripts\buildsystems\vcpkg.cmake" @off -DOPT_BUILD_RSR200_SOURCE=ON
+if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+
+Write-Host "== Build"
+cmake --build $build --config Release --target rsr200_source
+if ($LASTEXITCODE -ne 0) { throw "build failed" }
+
+$dll = Join-Path $build "source_modules\rsr200_source\Release\rsr200_source.dll"
+$out = Join-Path $here "out"
+New-Item -ItemType Directory -Force $out | Out-Null
+Copy-Item $dll $out
+Write-Host "Built $out\rsr200_source.dll"
+
+if ($SdrppInstall -ne "") {
+    Copy-Item $dll (Join-Path $SdrppInstall "modules")
+    Write-Host "Copied to $SdrppInstall\modules"
+}
