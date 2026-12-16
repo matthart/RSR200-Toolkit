@@ -22,10 +22,14 @@
 # -FtdiDll:       full path of the x64 FTD3XXWU.dll, written into a new settings
 #                 file as ftdi_dll (FoxSDR's folder is write-protected).
 # -NoPluginPath:  do not change SOAPY_SDR_PLUGIN_PATH; only build.
+# -SettingsFolder: folder for the module (modules<ABI>) and rsr200.conf, e.g.
+#                 C:\radio\RSR200_DLL. Default: %LOCALAPPDATA%\SoapyRSR200 for the
+#                 module and %APPDATA%\SoapyRSR200\rsr200.conf.
 param(
     [string]$FoxsdrInstall = "$env:ProgramFiles\FoxSDR",
     [string]$SoapyRef = "",
     [string]$FtdiDll = "",
+    [string]$SettingsFolder = "",
     [switch]$NoPluginPath
 )
 $ErrorActionPreference = "Stop"
@@ -105,7 +109,9 @@ if ($appAbi -ne "" -and $appAbi -ne $abi) {
 }
 
 if (-not $NoPluginPath) {
-    $mods = Join-Path $env:LOCALAPPDATA "SoapyRSR200\modules$abi"
+    $defaultMods = Join-Path $env:LOCALAPPDATA "SoapyRSR200\modules$abi"
+    $mods = $defaultMods
+    if ($SettingsFolder -ne "") { $mods = Join-Path $SettingsFolder "modules$abi" }
     if (-not (Test-Path $mods)) { [void][System.IO.Directory]::CreateDirectory($mods) }
     # The same driver under its old name would register "rsr200" twice.
     $old = Join-Path $mods "rsr200Support.dll"
@@ -114,7 +120,14 @@ if (-not $NoPluginPath) {
     Write-Host "Copied to $mods"
     $current = [Environment]::GetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", "User")
     $parts = @()
-    if ($current) { $parts = $current.Split(";") | Where-Object { $_ -ne "" } }
+    if ($current) { $parts = @($current.Split(";") | Where-Object { $_ -ne "" }) }
+    if ($mods -ne $defaultMods -and ($parts -contains $defaultMods)) {
+        # Moved to the settings folder: the old copy would register "rsr200" twice.
+        $parts = @($parts | Where-Object { $_ -ne $defaultMods })
+        [Environment]::SetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", ($parts -join ";"), "User")
+        Get-ChildItem $defaultMods -Filter "rsr200*.dll" -ErrorAction SilentlyContinue | Remove-Item -Force
+        Write-Host "Removed $defaultMods from SOAPY_SDR_PLUGIN_PATH"
+    }
     if ($parts -notcontains $mods) {
         [Environment]::SetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", (($parts + $mods) -join ";"), "User")
         Write-Host "Added $mods to your user's SOAPY_SDR_PLUGIN_PATH"
@@ -122,28 +135,19 @@ if (-not $NoPluginPath) {
 }
 
 # A settings file to start from, because FoxSDR shows no driver settings.
-$confDir = Join-Path $env:APPDATA "SoapyRSR200"
-$conf = Join-Path $confDir "rsr200.conf"
-if (-not (Test-Path $conf)) {
-    if (-not (Test-Path $confDir)) { [void][System.IO.Directory]::CreateDirectory($confDir) }
-    $ftdiLine = "# ftdi_dll = C:\path\to\FTD3XXWU.dll"
-    if ($FtdiDll -ne "") { $ftdiLine = "ftdi_dll = $FtdiDll" }
-    @"
-# Settings of the RSR200 driver, read each time the receiver opens.
-# Keys and values: see the settings table in the SoapyRSR200 README.
-# Lines before the first [section] apply in every program; a [section]
-# names a program by its .exe name. FoxSDR is cascade.exe.
-
-$ftdiLine
-
-[cascade]
-# ant1 = rla4
-# rla4_dir1 = 90
-# vhf_preamp = false
-# ant2 = off
-"@ | Set-Content -Encoding ASCII $conf
-    Write-Host "Created $conf"
+if ($SettingsFolder -ne "") {
+    & (Join-Path $root "tools\setup-settings.ps1") -Folder $SettingsFolder -FtdiDll $FtdiDll
 } else {
-    Write-Host "Settings file: $conf"
+    $confDir = Join-Path $env:APPDATA "SoapyRSR200"
+    $conf = Join-Path $confDir "rsr200.conf"
+    if (-not (Test-Path $conf)) {
+        if (-not (Test-Path $confDir)) { [void][System.IO.Directory]::CreateDirectory($confDir) }
+        $text = Get-Content -Raw (Join-Path $root "rsr200.conf.example")
+        if ($FtdiDll -ne "") { $text = $text.Replace("# ftdi_dll = C:\path\to\FTD3XXWU.dll", "ftdi_dll = $FtdiDll") }
+        Set-Content -Encoding ASCII -NoNewline -Path $conf -Value $text
+        Write-Host "Created $conf"
+    } else {
+        Write-Host "Settings file: $conf"
+    }
 }
 Write-Host "Close FoxSDR completely and start it again, so it sees SOAPY_SDR_PLUGIN_PATH."

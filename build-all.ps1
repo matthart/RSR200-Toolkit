@@ -51,6 +51,14 @@ function Run-Step([string]$name, [scriptblock]$body) {
     }
 }
 
+# --- Settings folder: rsr200.conf and the FoxSDR module, e.g. C:\radio\RSR200_DLL ---
+$settings = Get-Setting "Settings"
+if ($settings) {
+    Run-Step "Settings" {
+        & (Join-Path $root "tools\setup-settings.ps1") -Folder $settings -FtdiDll (Get-Setting "FtdiDll")
+    }
+}
+
 # --- OnAir-SDR: MinGW (MSYS2 UCRT64) against SoapySDR 0.8, as OnAir's own build ---
 $onair = Get-Setting "OnAir"
 if ($onair -and (Wanted "onair")) {
@@ -85,7 +93,7 @@ if ($sdrangel -and (Wanted "sdrangel")) {
 $foxsdr = Get-Setting "FoxSDR"
 if ($foxsdr -and (Wanted "foxsdr")) {
     Run-Step "FoxSDR" {
-        & (Join-Path $root "foxsdr\build-foxsdr-module.ps1") -FoxsdrInstall $foxsdr -FtdiDll (Get-Setting "FtdiDll")
+        & (Join-Path $root "foxsdr\build-foxsdr-module.ps1") -FoxsdrInstall $foxsdr -FtdiDll (Get-Setting "FtdiDll") -SettingsFolder $settings
     }
 }
 

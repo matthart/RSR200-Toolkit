@@ -143,7 +143,8 @@ there, one program after the other, and prints a summary at the end:
        "Msys2": "C:\\msys64",
        "SDRangel": "C:\\radio\\SDRangel",
        "FoxSDR": "C:\\radio\\FoxSDR",
-       "FtdiDll": "C:\\radio\\FoxSDR\\FTD3XXWU.dll",
+       "Settings": "C:\\radio\\RSR200_DLL",
+       "FtdiDll": "C:\\radio\\RSR200_DLL\\FTD3XXWU.dll",
        "SDRpp": "C:\\radio\\sdrpp_windows_x64",
        "Vcpkg": "C:\\vcpkg",
        "SdrppRef": "master",
@@ -153,6 +154,11 @@ there, one program after the other, and prints a summary at the end:
    ```
 
    Leave a program out (or empty) to skip it. Then double-click it again.
+
+   `Settings` is the folder for the [settings file](#settings-file)
+   `rsr200.conf` and the FoxSDR module (`modules0.9`). The script creates
+   `rsr200.conf` there (or moves it from `%APPDATA%\SoapyRSR200`), writes
+   `FtdiDll` into it, and sets the user environment variable `RSR200_CONFIG` to it.
 
 To build only some programs: `build-all.cmd -Only onair,sdrpp` (names: onair,
 sdrangel, foxsdr, sdrpp, rtltcp). The OnAir build runs `build-msys2.sh` in MSYS2's
@@ -245,20 +251,28 @@ Some SoapySDR programs, FoxSDR among them, show only the antenna, gain, sample
 rate and frequency, and none of the driver settings above. For them the driver
 reads a plain text file each time the receiver opens:
 
-* `%APPDATA%\SoapyRSR200\rsr200.conf` on Windows
-  (`~/.config/SoapyRSR200/rsr200.conf` on Linux),
-* or the file named by the environment variable `RSR200_CONFIG`,
-* or the file named by the device argument `config=C:\path\file.conf`.
-  `config=none` turns the file off.
+* the file named by the device argument `config=C:\path\file.conf`
+  (`config=none` turns the file off),
+* else the file named by the environment variable `RSR200_CONFIG`. `build-all`
+  and `tools\setup-settings.ps1 -Folder C:\radio\RSR200_DLL` set it to
+  `<folder>\rsr200.conf`,
+* else `%APPDATA%\SoapyRSR200\rsr200.conf` on Windows
+  (`~/.config/SoapyRSR200/rsr200.conf` on Linux).
+
+`rsr200.conf.example` is the file to start from: sections for FoxSDR and for
+welle.io.
 
 ```ini
 # RSR200 settings. Keys and values as in the settings table above.
-ftdi_dll = C:\RSR200\FTD3XXWU.dll
+ftdi_dll = C:\radio\RSR200_DLL\FTD3XXWU.dll
 
 [cascade]          # only in FoxSDR (cascade.exe)
 ant1 = rla4
 rla4_dir1 = 90
 vhf_preamp = false
+
+[rsr200_tcp]       # only in the rtl_tcp server for welle.io
+input1 = vhf
 ```
 
 Lines before the first `[section]` apply in every program. A `[section]` names a
@@ -295,11 +309,12 @@ powershell -ExecutionPolicy Bypass -File .\build-foxsdr-module.ps1 -FoxsdrInstal
 It reads the ABI from FoxSDR's `SoapySDR.dll`, builds that SoapySDR version and
 the driver, runs the tests, and then:
 
-* copies `rsr200_foxsdr.dll` to `%LOCALAPPDATA%\SoapyRSR200\modules0.9` and adds
+* copies `rsr200_foxsdr.dll` to `<SettingsFolder>\modules0.9` and adds
   that folder to your user's `SOAPY_SDR_PLUGIN_PATH` (FoxSDR reads it; leave
-  this out with `-NoPluginPath`),
-* creates `%APPDATA%\SoapyRSR200\rsr200.conf` with a `[cascade]` section to
-  fill in, if there is no settings file yet. `-FtdiDll` writes the path of the
+  this out with `-NoPluginPath`). Without `-SettingsFolder C:\radio\RSR200_DLL`
+  it uses `%LOCALAPPDATA%\SoapyRSR200\modules0.9`,
+* creates `rsr200.conf` (in `-SettingsFolder`, else in `%APPDATA%\SoapyRSR200`)
+  with a `[cascade]` section to fill in, if there is no settings file yet. `-FtdiDll` writes the path of the
   x64 `FTD3XXWU.dll` into it, since FoxSDR's own folder is write-protected.
 
 Other SoapySDR programs that read `SOAPY_SDR_PLUGIN_PATH` will see this DLL too.
@@ -426,7 +441,9 @@ What it does:
   client asks for.
 * Further settings as `key=value` on the command line (as in the device string,
   e.g. `vhf_preamp=true`, `ftdi_dll=C:\RSR200\FTD3XXWU.dll`), or in the
-  [settings file](#settings-file) under `[rsr200_tcp]`.
+  [settings file](#settings-file) under `[rsr200_tcp]`. `rsr200.conf.example`
+  and `build-all` put `input1 = vhf` there, so it always uses the VHF input for
+  welle.io; remove that line to let it pick HF1 below 66 MHz.
 
 ### Build
 

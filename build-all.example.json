@@ -3,6 +3,7 @@
     "Msys2": "C:\\msys64",
     "SDRangel": "C:\\radio\\SDRangel",
     "FoxSDR": "C:\\radio\\FoxSDR",
+    "Settings": "C:\\radio\\RSR200_DLL",
     "FtdiDll": "C:\\radio\\RSR200_DLL\\FTD3XXWU.dll",
     "SDRpp": "C:\\radio\\sdrpp_windows_x64",
     "Vcpkg": "C:\\vcpkg",
