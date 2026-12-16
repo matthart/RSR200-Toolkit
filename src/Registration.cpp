@@ -1,6 +1,7 @@
 // Finds RSR200 receivers and registers the "rsr200" SoapySDR driver.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ConfigFile.hpp"
 #include "SoapyRSR200.hpp"
 
 #include <SoapySDR/Logger.hpp>
@@ -22,8 +23,28 @@ std::string argOf(const SoapySDR::Kwargs &args, const char *key)
     return it == args.end() ? std::string() : it->second;
 }
 
-SoapySDR::KwargsList findRSR200(const SoapySDR::Kwargs &args)
+// The device arguments with the settings file added: a key given in the device
+// string wins over the file. Logs what the file added, once per call.
+SoapySDR::Kwargs withConfigFile(const SoapySDR::Kwargs &args, bool log)
 {
+    const rsr200::ConfigFile cfg = rsr200::loadConfig(rsr200::configPath(argOf(args, "config")));
+    if (!cfg.found) {
+        if (log && !cfg.path.empty()) SoapySDR::logf(SOAPY_SDR_DEBUG, "RSR200: no settings file %s", cfg.path.c_str());
+        return args;
+    }
+    std::string added;
+    SoapySDR::Kwargs merged = rsr200::mergeConfig(args, cfg, added);
+    if (log) {
+        for (const auto &w : cfg.warnings) SoapySDR::logf(SOAPY_SDR_WARNING, "RSR200: %s, %s", cfg.path.c_str(), w.c_str());
+        SoapySDR::logf(SOAPY_SDR_INFO, "RSR200: settings file %s: %s", cfg.path.c_str(), added.empty() ? "nothing to add" : added.c_str());
+    }
+    return merged;
+}
+
+SoapySDR::KwargsList findRSR200(const SoapySDR::Kwargs &givenArgs)
+{
+    // Only ftdi_dll matters here; the file is read again (and logged) on open.
+    const SoapySDR::Kwargs args = withConfigFile(givenArgs, false);
     SoapySDR::KwargsList results;
     std::vector<rsr200::UsbDeviceInfo> devices;
     try {
@@ -48,8 +69,9 @@ SoapySDR::KwargsList findRSR200(const SoapySDR::Kwargs &args)
     return results;
 }
 
-SoapySDR::Device *makeRSR200(const SoapySDR::Kwargs &args)
+SoapySDR::Device *makeRSR200(const SoapySDR::Kwargs &givenArgs)
 {
+    const SoapySDR::Kwargs args = withConfigFile(givenArgs, true);
     const std::string serial = argOf(args, "serial");
     const std::string index = argOf(args, "usb_index");
     auto transport = rsr200::openUsb(serial, index.empty() ? 0 : std::stoi(index), argOf(args, "ftdi_dll"));

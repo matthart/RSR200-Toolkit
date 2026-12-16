@@ -2,6 +2,7 @@
 // protocol of "Datenprotokolle RSR200" V0.52. Runs on any OS.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ConfigFile.hpp"
 #include "SoapyRSR200.hpp"
 
 #include <SoapySDR/Errors.hpp>
@@ -168,10 +169,47 @@ static void testProtocolHelpers()
     l.bits16 = true; CHECK(l.samplesPerPacket() == 1020);
 }
 
+static void testConfigFile()
+{
+    const std::string text =
+        "# RSR200 settings\n"
+        "ant1 = rla4\n"
+        "  rla4_dir1=90   ; comment\n"
+        "Gain1 = -5\n"
+        "\n"
+        "[cascade]\n"
+        "vhf_preamp = true\n"
+        "[OnAir.exe]\n"
+        "ant1 = off\n"
+        "[*]\n"
+        "iq_swap = true\n"
+        "broken line\n";
+    ConfigFile fox = parseConfig(text, "cascade");
+    CHECK(fox.values.size() == 5);
+    CHECK(fox.values["ant1"] == "rla4" && fox.values["rla4_dir1"] == "90" && fox.values["gain1"] == "-5");
+    CHECK(fox.values["vhf_preamp"] == "true" && fox.values["iq_swap"] == "true");
+    CHECK(fox.warnings.size() == 1);
+    ConfigFile onair = parseConfig(text, "onair");
+    CHECK(onair.values["ant1"] == "off" && onair.values.count("vhf_preamp") == 0);
+    ConfigFile other = parseConfig(text, "");
+    CHECK(other.values.size() == 4 && other.values["ant1"] == "rla4");
+
+    std::string added;
+    ConfigValues merged = mergeConfig({{"driver", "rsr200"}, {"ant1", "12v"}}, fox, added);
+    CHECK(merged["ant1"] == "12v" && merged["rla4_dir1"] == "90" && merged["driver"] == "rsr200");
+    CHECK(added.find("ant1") == std::string::npos && added.find("rla4_dir1=90") != std::string::npos);
+
+    CHECK(configPath("none").empty());
+    CHECK(configPath("/tmp/x.conf") == "/tmp/x.conf");
+    CHECK(configPath("").find("rsr200.conf") != std::string::npos || configPath("").empty());
+    CHECK(!loadConfig("/nonexistent/rsr200.conf").found);
+}
+
 int main()
 {
     SoapySDR::setLogLevel(SOAPY_SDR_WARNING);
     testProtocolHelpers();
+    testConfigFile();
 
     auto fakeOwned = std::unique_ptr<FakeRSR200>(new FakeRSR200());
     FakeRSR200 *fake = fakeOwned.get();
@@ -388,6 +426,22 @@ int main()
         FakeRSR200 *fk = f4.get();
         SoapyRSR200 d4(std::move(f4), {{"antenna", "HF2"}, {"antenna_power", "true"}});
         CHECK(fk->switches == (SW_ADC2_HF2 | SW_PWR2_ON));
+    }
+
+    {
+        // A program without driver settings (FoxSDR): settings come from the file
+        // as device arguments; its own setAntenna/setGain calls must keep them.
+        auto f5 = std::unique_ptr<FakeRSR200>(new FakeRSR200());
+        FakeRSR200 *fk = f5.get();
+        std::string added;
+        ConfigValues args = mergeConfig({{"driver", "rsr200"}, {"serial", "0025"}},
+                                        parseConfig("ant1=rla4\nrla4_dir1=90\n", "cascade"), added);
+        SoapyRSR200 d5(std::move(f5), args);
+        d5.setAntenna(SOAPY_SDR_RX, 0, "HF1");
+        d5.setGain(SOAPY_SDR_RX, 0, 0);
+        d5.setSampleRate(SOAPY_SDR_RX, 0, 2e6);
+        CHECK(fk->switches == (SW_PWR1_ON | SW_PWR1_CONTROL));
+        CHECK(fk->antCtrl1 == 116);
     }
 
     std::printf(failures ? "%d FAILURE(S)\n" : "all tests passed\n", failures);

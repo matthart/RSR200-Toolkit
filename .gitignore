@@ -11,3 +11,5 @@ sdrangel/out/
 *.dll
 *.exe
 *.log
+foxsdr/work/
+foxsdr/out/

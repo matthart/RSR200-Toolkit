@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(SoapyRSR200 VERSION 1.0.0 LANGUAGES CXX)
+project(SoapyRSR200 VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,12 +27,13 @@ SOAPY_SDR_MODULE_UTIL(
         src/Receiver.cpp
         src/UsbTransport.cpp
         src/FTD3XXLoader.cpp
+        src/ConfigFile.cpp
 )
 
 option(RSR200_BUILD_TESTS "Build the tests against a simulated RSR200" OFF)
 if(RSR200_BUILD_TESTS)
     enable_testing()
-    add_executable(test_rsr200 tests/test_rsr200.cpp src/SoapyRSR200.cpp src/Receiver.cpp src/FTD3XXLoader.cpp)
+    add_executable(test_rsr200 tests/test_rsr200.cpp src/SoapyRSR200.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp)
     target_include_directories(test_rsr200 PRIVATE src)
     target_include_directories(test_rsr200 PRIVATE ${SoapySDR_INCLUDE_DIRS})
     target_link_libraries(test_rsr200 ${SoapySDR_LIBRARIES})

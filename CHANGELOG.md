@@ -3,6 +3,17 @@
 Versions follow [Semantic Versioning](https://semver.org). The version is set in
 `CMakeLists.txt` (`project(... VERSION ...)`) and `src/Version.hpp`.
 
+## 1.1.0 - 2026-12-16
+
+* FoxSDR: build script `foxsdr/build-foxsdr-module.ps1` (MSVC, follows the
+  SoapySDR ABI of FoxSDR's `SoapySDR.dll`, 0.9 today). It installs the driver
+  through `SOAPY_SDR_PLUGIN_PATH` and creates a settings file to start from.
+* Settings file `rsr200.conf` (`%APPDATA%\SoapyRSR200\` on Windows, or
+  `RSR200_CONFIG`, or `config=<path>`), with sections per program, for
+  programs that show no driver settings. Read each time the receiver opens;
+  device arguments win over it.
+* Not yet tested with a real receiver in FoxSDR.
+
 ## 1.0.0 - 2026-12-16
 
 First public release.

@@ -1,8 +1,9 @@
-# SoapyRSR200: Reuter RSR200 for SoapySDR (OnAir-SDR, SDRangel and SDR++)
+# SoapyRSR200: Reuter RSR200 for SoapySDR (OnAir-SDR, SDRangel, FoxSDR and SDR++)
 
 A [SoapySDR](https://github.com/pothosware/SoapySDR) driver module for the
 Reuter RSR200(B) direct-sampling receiver, so that SoapySDR programs such as
-[OnAir](https://on-air.dev) can use it. It talks to the receiver over **USB**
+[OnAir](https://on-air.dev), SDRangel and [FoxSDR](https://github.com/wonderingStars/foxsdr)
+can use it. It talks to the receiver over **USB**
 through FTDI's own D3XX library, the one Reuter's ExtIO DLL uses. It does not
 use the ExtIO DLL.
 
@@ -13,7 +14,7 @@ It was written from Reuter's protocol description *Datenprotokolle RSR200*,
 issue 0.52, for **firmware 2.25**. Its automatic tests run against a simulated
 RSR200.
 
-**Version 1.0.0** (see [CHANGELOG.md](CHANGELOG.md)). The driver reports its
+**Version 1.1.0** (see [CHANGELOG.md](CHANGELOG.md)). The driver reports its
 version as `driver_version` in the hardware info (`SoapySDRUtil --probe`) and
 in the log line when the receiver opens.
 
@@ -28,7 +29,8 @@ Reuter RLA4 loop antenna in these programs:
 | SDRangel | 8.3.0 |
 | SDR++ | 1.3.2 |
 
-That test was partial: receiving on HF1 and VHF, the antenna power, the RLA4
+FoxSDR support (1.1.0) is new and has not been tested with a real receiver
+yet. That test was partial: receiving on HF1 and VHF, the antenna power, the RLA4
 and the settings were tried; HF2, diversity and every sample rate were not.
 Please open an issue if something does not work with your receiver.
 
@@ -41,9 +43,10 @@ Ready-built DLLs for Windows x64 are on the
 |---|---|---|
 | `librsr200Support.dll` | OnAir-SDR (SoapySDR 0.8, MinGW) | `<OnAir folder>\lib\SoapySDR\modules0.8` |
 | `rsr200Support.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
+| `rsr200Support-foxsdr.dll` | FoxSDR (SoapySDR 0.9, MSVC) | a folder named in `SOAPY_SDR_PLUGIN_PATH`, see [FoxSDR](#foxsdr) |
 | `rsr200_source.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
 
-All three also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
+All of them also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
 [Install for OnAir](#install-for-onair), step 1). To build them yourself, see
 the sections below.
 
@@ -84,6 +87,9 @@ Settings (in OnAir: **Radio settings**, in this order):
 
 Still accepted in device strings, but not listed: `antenna_power=true` (= `ant1=12v`,
 or `ant2=12v` while receiving HF2 alone) and `div_input2` (= `input2`).
+
+Programs that show no driver settings (FoxSDR) can take all of these from a
+[settings file](#settings-file).
 
 The SoapySDR "antenna" (HF1, VHF, HF2) is a shortcut: HF1 and VHF set `input1`
 and leave CH2 alone mode; HF2 sets `input2=hf2` and `dsp_mode=separate`.
@@ -187,6 +193,81 @@ Example with an RLA4 on HF1 turned to 90 degrees:
 
 Example for diversity with an RLA4 on HF1 and a +12 V antenna on HF2:
 `driver=rsr200,input1=hf1,ant1=rla4,input2=hf2,ant2=12v,dsp_mode=diversity,div_phase=180`
+
+## Settings file
+
+Some SoapySDR programs, FoxSDR among them, show only the antenna, gain, sample
+rate and frequency, and none of the driver settings above. For them the driver
+reads a plain text file each time the receiver opens:
+
+* `%APPDATA%\SoapyRSR200\rsr200.conf` on Windows
+  (`~/.config/SoapyRSR200/rsr200.conf` on Linux),
+* or the file named by the environment variable `RSR200_CONFIG`,
+* or the file named by the device argument `config=C:\path\file.conf`.
+  `config=none` turns the file off.
+
+```ini
+# RSR200 settings. Keys and values as in the settings table above.
+ftdi_dll = C:\RSR200\FTD3XXWU.dll
+
+[cascade]          # only in FoxSDR (cascade.exe)
+ant1 = rla4
+rla4_dir1 = 90
+vhf_preamp = false
+```
+
+Lines before the first `[section]` apply in every program. A `[section]` names a
+program by its .exe name, with or without `.exe`. `[*]` starts lines for every
+program again. Arguments in the device string win over the file.
+
+Put the settings into a program's section, for example `[cascade]` for FoxSDR. A program that shows the
+settings itself (OnAir, SDRangel) does not know about values from the file, so its
+menu would show something else than the receiver does. The program's own choices
+of input (antenna), gain and sample rate still win over the file, because the
+program sets them after the receiver has opened. To apply a changed file, close the
+radio in the program and open it again. The driver logs which values it took
+from the file (`RSR200: settings file ...`).
+
+## FoxSDR
+
+[FoxSDR](https://github.com/wonderingStars/foxsdr) reaches radios it has no own
+driver for through SoapySDR. Its Windows build brings an MSVC `SoapySDR.dll`
+from vcpkg (SoapySDR 0.9.0, ABI "0.9" at the time of writing), so it needs its
+own build of the driver. FoxSDR shows no driver settings: use the
+[settings file](#settings-file) for antenna power, RLA4 direction, preamp,
+CH2 and the rest. The input (HF1, VHF, HF2) is FoxSDR's antenna choice, and ATT
+is its gain.
+
+### Build
+
+Needs Visual Studio 2022 (or its Build Tools) with the C++ workload, CMake and Git,
+as for SDRangel below. In PowerShell, in the `foxsdr` folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build-foxsdr-module.ps1 -FoxsdrInstall "C:\Program Files\FoxSDR" -FtdiDll "C:\RSR200\FTD3XXWU.dll"
+```
+
+It reads the ABI from FoxSDR's `SoapySDR.dll`, builds that SoapySDR version and
+the driver, runs the tests, and then:
+
+* copies `rsr200Support.dll` to `%LOCALAPPDATA%\SoapyRSR200\modules0.9` and adds
+  that folder to your user's `SOAPY_SDR_PLUGIN_PATH` (FoxSDR reads it; leave
+  this out with `-NoPluginPath`),
+* creates `%APPDATA%\SoapyRSR200\rsr200.conf` with a `[cascade]` section to
+  fill in, if there is no settings file yet. `-FtdiDll` writes the path of the
+  x64 `FTD3XXWU.dll` into it, since FoxSDR's own folder is write-protected.
+
+Other SoapySDR programs that read `SOAPY_SDR_PLUGIN_PATH` will see this DLL too.
+If their SoapySDR has another ABI, they skip it with a warning.
+
+### Use
+
+1. Close FoxSDR completely and start it again, so that it sees the new
+   `SOAPY_SDR_PLUGIN_PATH`.
+2. Close OnAir, SDR++, SDRangel, HDSDR or anything else using the RSR200.
+3. Pick **Reuter RSR200 [serial]** in FoxSDR's source list. Choose the input
+   with its antenna setting and ATT with its gain.
+4. Edit `rsr200.conf` for everything else, then close and open the radio again.
 
 ## SDR++
 
