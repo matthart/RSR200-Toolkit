@@ -92,6 +92,13 @@ std::string programName()
     return withoutExe(path);
 }
 
+std::string effectiveSection(const std::string &section)
+{
+    std::string s = trim(section);
+    if (s.empty()) s = trim(envOrEmpty("RSR200_SECTION"));
+    return s.empty() ? programName() : withoutExe(s);
+}
+
 ConfigFile parseConfig(const std::string &text, const std::string &program)
 {
     ConfigFile cfg;
@@ -144,7 +151,7 @@ ConfigFile loadConfig(const std::string &path, const std::string &section)
     ss << f.rdbuf();
     std::string text = ss.str();
     if (text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3); // Notepad's UTF-8 BOM
-    cfg = parseConfig(text, section.empty() ? programName() : withoutExe(trim(section)));
+    cfg = parseConfig(text, effectiveSection(section));
     cfg.path = path;
     cfg.found = true;
     return cfg;

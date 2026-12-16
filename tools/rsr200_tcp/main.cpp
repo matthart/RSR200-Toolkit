@@ -341,7 +341,7 @@ int main(int argc, char **argv)
     Args args = mergeConfig(opt.args, cfg, added);
     if (cfg.found) {
         for (const auto &w : cfg.warnings) logLine("WARNING: %s, %s", cfg.path.c_str(), w.c_str());
-        std::string sec = argOf(opt.args, "section").empty() ? programName() : argOf(opt.args, "section");
+        std::string sec = effectiveSection(argOf(opt.args, "section"));
         logLine("settings file %s, section [%s]: %s", cfg.path.c_str(), sec.c_str(), added.empty() ? "nothing to add" : added.c_str());
     }
     // rtl_tcp clients ask for exact rates such as 2.048 MSps: move the ADC clock.

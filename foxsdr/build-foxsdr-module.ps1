@@ -23,6 +23,8 @@
 #                 0.8 -> soapy-sdr-0.8.1, 0.8-3 -> commit 1667b4e.
 # -FtdiDll:       full path of the x64 FTD3XXWU.dll, written into a new settings
 #                 file as ftdi_dll (FoxSDR's folder is write-protected).
+# -FoxsdrExe:     the program start-foxsdr.cmd starts (default foxsdr-slint.exe,
+#                 else cascade.exe if that is missing).
 # -NoPluginPath:  only build; do not install the driver or write the starter.
 # -SettingsFolder: folder for the module (modules<ABI>) and rsr200.conf, e.g.
 #                 C:\radio\RSR200_CONFIG. Default: %LOCALAPPDATA%\SoapyRSR200 for the
@@ -32,6 +34,7 @@ param(
     [string]$SoapyRef = "",
     [string]$FtdiDll = "",
     [string]$SettingsFolder = "",
+    [string]$FoxsdrExe = "foxsdr-slint.exe",
     [switch]$NoPluginPath
 )
 $ErrorActionPreference = "Stop"
@@ -142,13 +145,20 @@ if (-not $NoPluginPath) {
     }
 
     # Instead: a starter that sets SOAPY_SDR_PLUGIN_PATH for FoxSDR alone.
-    $cascade = Join-Path $FoxsdrInstall "cascade.exe"
+    $cascade = Join-Path $FoxsdrInstall $FoxsdrExe
+    if (-not (Test-Path $cascade) -and (Test-Path (Join-Path $FoxsdrInstall "cascade.exe"))) {
+        Write-Warning "$cascade not found, the starter uses cascade.exe"
+        $cascade = Join-Path $FoxsdrInstall "cascade.exe"
+    }
     $starter = Join-Path $base "start-foxsdr.cmd"
     @"
 @echo off
 rem Starts FoxSDR with the RSR200 driver. Only FoxSDR (and what it starts) sees
 rem this SOAPY_SDR_PLUGIN_PATH; other SoapySDR programs are not affected.
+rem RSR200_SECTION: the driver reads [cascade] of rsr200.conf, whichever
+rem FoxSDR program (foxsdr-slint.exe, cascade.exe) loads it.
 set "SOAPY_SDR_PLUGIN_PATH=%~dp0modules$abi;%SOAPY_SDR_PLUGIN_PATH%"
+set "RSR200_SECTION=cascade"
 start "" "$cascade" %*
 "@ | Set-Content -Encoding ASCII $starter
     Write-Host "Created $starter"

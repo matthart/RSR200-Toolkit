@@ -25,7 +25,7 @@ It was written from Reuter's protocol description *Datenprotokolle RSR200*,
 issue 0.52, for **firmware 2.25**. Its automatic tests run against a simulated
 RSR200.
 
-**Version 1.1.0** (see [CHANGELOG.md](CHANGELOG.md)). The driver reports its
+**Version 1.1.1** (see [CHANGELOG.md](CHANGELOG.md)). The driver reports its
 version as `driver_version` in the hardware info (`SoapySDRUtil --probe`) and
 in the log line when the receiver opens.
 
@@ -287,7 +287,7 @@ input1 = hf1
 Lines before the first `[section]` apply in every program. A `[section]` names a
 program by its .exe name, with or without `.exe`, or is picked with the
 argument `section=<name>` (in a device string, or on the `rsr200_tcp.exe` command
-line). `[*]` starts lines for every program again. Arguments in the device string
+line) or the environment variable `RSR200_SECTION`. `[*]` starts lines for every program again. Arguments in the device string
 or on the command line win over the file.
 
 Put the settings into a program's section, for example `[cascade]` for FoxSDR. A program that shows the
@@ -325,8 +325,10 @@ the driver, runs the tests, and then:
   `%LOCALAPPDATA%\SoapyRSR200\modules<ABI>`),
 * writes `start-foxsdr.cmd` next to that folder and a desktop shortcut
   **FoxSDR (RSR200)** to it. The starter sets `SOAPY_SDR_PLUGIN_PATH` for FoxSDR
-  alone and starts `cascade.exe`; FoxSDR reads that variable to find extra
-  modules,
+  alone and starts `foxsdr-slint.exe` (`-FoxsdrExe cascade.exe` for the older
+  program). FoxSDR reads that variable to find extra modules. The starter also
+  sets `RSR200_SECTION=cascade`, so the driver reads the `[cascade]` section of
+  `rsr200.conf` whichever FoxSDR program loads it,
 * creates `rsr200.conf` (in `-SettingsFolder`, else in `%APPDATA%\SoapyRSR200`)
   with a `[cascade]` section to fill in, if there is no settings file yet. `-FtdiDll` writes the path of the
   x64 `FTD3XXWU.dll` into it, since FoxSDR's own folder is write-protected.

@@ -94,6 +94,17 @@ static void testConfigFile()
         CHECK(w.found && w.values["input1"] == "vhf" && w.values["ftdi_dll"] == "x");
         ConfigFile t = loadConfig(path, "RSR200_TCP.exe");
         CHECK(t.values["input1"] == "hf1");
+#ifdef _WIN32
+        _putenv_s("RSR200_SECTION", "welle-io");
+#else
+        setenv("RSR200_SECTION", "welle-io", 1);
+#endif
+        CHECK(loadConfig(path).values["input1"] == "vhf");
+#ifdef _WIN32
+        _putenv_s("RSR200_SECTION", "");
+#else
+        unsetenv("RSR200_SECTION");
+#endif
         std::remove(path);
     }
 }

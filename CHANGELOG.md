@@ -3,13 +3,15 @@
 Versions follow [Semantic Versioning](https://semver.org). The version is set in
 `CMakeLists.txt` (`project(... VERSION ...)`) and `src/Version.hpp`.
 
-## Unreleased
+## 1.1.1 - 2026-12-16
 
 * FoxSDR script: no longer sets the user's `SOAPY_SDR_PLUGIN_PATH`, which made
   every SoapySDR program load the driver and broke WavViewDX's own `rsr200`
   driver. It removes that entry again and writes `start-foxsdr.cmd` plus a
   desktop shortcut "FoxSDR (RSR200)" that set the variable for FoxSDR alone.
-  The DLLs are the same as in 1.1.0.
+  The starter runs `foxsdr-slint.exe` and sets `RSR200_SECTION=cascade`.
+* Environment variable `RSR200_SECTION` picks the section of `rsr200.conf`
+  (after `section=`, before the program name).
 
 ## 1.1.0 - 2026-12-16
 
