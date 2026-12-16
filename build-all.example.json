@@ -1,9 +1,9 @@
 {
     "OnAir": "C:\\radio\\OnAir",
     "Msys2": "C:\\msys64",
-    "SDRangel": "C:\\Program Files\\SDRangel",
-    "FoxSDR": "C:\\Program Files\\FoxSDR",
-    "FtdiDll": "C:\\RSR200\\FTD3XXWU.dll",
+    "SDRangel": "C:\\radio\\SDRangel",
+    "FoxSDR": "C:\\radio\\FoxSDR",
+    "FtdiDll": "C:\\radio\\RSR200_DLL\\FTD3XXWU.dll",
     "SDRpp": "C:\\radio\\sdrpp_windows_x64",
     "Vcpkg": "C:\\vcpkg",
     "SdrppRef": "master",
