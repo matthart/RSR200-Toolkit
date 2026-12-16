@@ -21,9 +21,12 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   welle.io and other rtl_tcp clients. Resamples to the exact rate asked for,
   maps the client's gain to the ATT, picks HF1/VHF by frequency. Tested against
   the simulated receiver only.
-* Settings folder (`Settings` in `build-all.json`, e.g. `C:\radio\RSR200_DLL`)
+* `section=<name>` picks the section of `rsr200.conf` (driver and
+  `rsr200_tcp.exe`), so every rtl_tcp program can have its own settings;
+  `start-welle-io.cmd` uses `[welle-io]`.
+* Settings folder (`Settings` in `build-all.json`, e.g. `C:\radio\RSR200_CONFIG`)
   for `rsr200.conf` and the FoxSDR module; `tools/setup-settings.ps1` sets
-  `RSR200_CONFIG`. `rsr200.conf.example` with a `[rsr200_tcp]` section that
+  `RSR200_CONFIG`. `rsr200.conf.example` with a `[welle-io]` section that
   keeps welle.io on the VHF input.
 * FoxSDR tested with a real receiver.
 

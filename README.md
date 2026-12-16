@@ -143,12 +143,12 @@ there, one program after the other, and prints a summary at the end:
        "Msys2": "C:\\msys64",
        "SDRangel": "C:\\radio\\SDRangel",
        "FoxSDR": "C:\\radio\\FoxSDR",
-       "Settings": "C:\\radio\\RSR200_DLL",
-       "FtdiDll": "C:\\radio\\RSR200_DLL\\FTD3XXWU.dll",
+       "Settings": "C:\\radio\\RSR200_CONFIG",
+       "FtdiDll": "C:\\radio\\RSR200_CONFIG\\FTD3XXWU.dll",
        "SDRpp": "C:\\radio\\sdrpp_windows_x64",
        "Vcpkg": "C:\\vcpkg",
        "SdrppRef": "master",
-       "RtlTcp": "C:\\radio\\rsr200_tcp",
+       "RtlTcp": "C:\\radio\\RSR200_CONFIG",
        "WelleIo": "C:\\radio\\welle.io"
    }
    ```
@@ -254,7 +254,7 @@ reads a plain text file each time the receiver opens:
 * the file named by the device argument `config=C:\path\file.conf`
   (`config=none` turns the file off),
 * else the file named by the environment variable `RSR200_CONFIG`. `build-all`
-  and `tools\setup-settings.ps1 -Folder C:\radio\RSR200_DLL` set it to
+  and `tools\setup-settings.ps1 -Folder C:\radio\RSR200_CONFIG` set it to
   `<folder>\rsr200.conf`,
 * else `%APPDATA%\SoapyRSR200\rsr200.conf` on Windows
   (`~/.config/SoapyRSR200/rsr200.conf` on Linux).
@@ -264,20 +264,25 @@ welle.io.
 
 ```ini
 # RSR200 settings. Keys and values as in the settings table above.
-ftdi_dll = C:\radio\RSR200_DLL\FTD3XXWU.dll
+ftdi_dll = C:\radio\RSR200_CONFIG\FTD3XXWU.dll
 
 [cascade]          # only in FoxSDR (cascade.exe)
 ant1 = rla4
 rla4_dir1 = 90
 vhf_preamp = false
 
-[rsr200_tcp]       # only in the rtl_tcp server for welle.io
+[welle-io]         # rsr200_tcp.exe section=welle-io (welle.io)
 input1 = vhf
+
+[rsr200_tcp]       # rsr200_tcp.exe without section= (other rtl_tcp programs)
+input1 = hf1
 ```
 
 Lines before the first `[section]` apply in every program. A `[section]` names a
-program by its .exe name, with or without `.exe`. `[*]` starts lines for every
-program again. Arguments in the device string win over the file.
+program by its .exe name, with or without `.exe`, or is picked with the
+argument `section=<name>` (in a device string, or on the `rsr200_tcp.exe` command
+line). `[*]` starts lines for every program again. Arguments in the device string
+or on the command line win over the file.
 
 Put the settings into a program's section, for example `[cascade]` for FoxSDR. A program that shows the
 settings itself (OnAir, SDRangel) does not know about values from the file, so its
@@ -311,7 +316,7 @@ the driver, runs the tests, and then:
 
 * copies `rsr200_foxsdr.dll` to `<SettingsFolder>\modules0.9` and adds
   that folder to your user's `SOAPY_SDR_PLUGIN_PATH` (FoxSDR reads it; leave
-  this out with `-NoPluginPath`). Without `-SettingsFolder C:\radio\RSR200_DLL`
+  this out with `-NoPluginPath`). Without `-SettingsFolder C:\radio\RSR200_CONFIG`
   it uses `%LOCALAPPDATA%\SoapyRSR200\modules0.9`,
 * creates `rsr200.conf` (in `-SettingsFolder`, else in `%APPDATA%\SoapyRSR200`)
   with a `[cascade]` section to fill in, if there is no settings file yet. `-FtdiDll` writes the path of the
@@ -440,9 +445,37 @@ What it does:
   client asks for.
 * Further settings as `key=value` on the command line (as in the device string,
   e.g. `vhf_preamp=true`, `ftdi_dll=C:\RSR200\FTD3XXWU.dll`), or in the
-  [settings file](#settings-file) under `[rsr200_tcp]`. `rsr200.conf.example`
-  and `build-all` put `input1 = vhf` there, so it always uses the VHF input for
-  welle.io; remove that line to let it pick HF1 below 66 MHz.
+  [settings file](#settings-file). Without `input1` the input follows the
+  frequency (HF1 below 66 MHz, else VHF).
+
+### One section per rtl_tcp program
+
+`rsr200_tcp.exe` reads the section named by `section=<name>`, or `[rsr200_tcp]`
+without it. So every rtl_tcp program can have settings of its own, for example
+welle.io always on VHF and a shortwave program on HF1 with the RLA4:
+
+```ini
+[welle-io]
+input1 = vhf
+vhf_preamp = true
+
+[shortwave]
+input1 = hf1
+ant1 = rla4
+rla4_dir1 = 90
+```
+
+```bat
+rsr200_tcp.exe section=welle-io
+rsr200_tcp.exe section=shortwave -p 1235
+```
+
+Only one program can use the RSR200 at a time, so run one server at a time. A
+different port per section (`-p`) just makes it easy to see in each program which
+one it is meant for. `start-welle-io.cmd` starts the server with
+`section=welle-io`, and `build-all` puts a `[welle-io]` section with
+`input1 = vhf` into `rsr200.conf`. A file from an earlier version that had these
+lines under `[rsr200_tcp]` is changed to `[welle-io]`.
 
 ### Build
 
@@ -450,11 +483,12 @@ With Visual Studio 2022 (Build Tools) and CMake; it needs no SoapySDR or vcpkg.
 In PowerShell, in `tools\rsr200_tcp`:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build-rsr200-tcp.ps1 -Install C:\radio\rsr200_tcp -FtdiDll C:\RSR200\FTD3XXWU.dll -WelleIo C:\radio\welle.io
+powershell -ExecutionPolicy Bypass -File .\build-rsr200-tcp.ps1 -Install C:\radio\RSR200_CONFIG -FtdiDll C:\radio\RSR200_CONFIG\FTD3XXWU.dll -WelleIo C:\radio\welle.io
 ```
 
 It builds `rsr200_tcp.exe` (no Visual C++ runtime needed) and copies it with
-`FTD3XXWU.dll` into the `-Install` folder. With `-WelleIo` it also writes
+`FTD3XXWU.dll` into the `-Install` folder (it can be the settings folder, as
+in `build-all.example.json`, where `FTD3XXWU.dll` already is). With `-WelleIo` it also writes
 `start-welle-io.cmd` there, which starts the server in its own window and then
 welle.io. `build-all.cmd` does the same with `RtlTcp` and `WelleIo` set.
 

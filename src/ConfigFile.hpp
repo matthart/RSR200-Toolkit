@@ -20,7 +20,8 @@
 // Where the file is: the device argument config=<path>, else the environment
 // variable RSR200_CONFIG, else %APPDATA%\SoapyRSR200\rsr200.conf on Windows
 // and $XDG_CONFIG_HOME/SoapyRSR200/rsr200.conf (~/.config/...) elsewhere.
-// config=none turns the file off.
+// config=none turns the file off. section=<name> reads [name] instead of the
+// program's own section, e.g. one per rtl_tcp client.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
@@ -51,8 +52,9 @@ std::string programName();
 // Parses the text of a settings file for the program 'program' (lower case).
 ConfigFile parseConfig(const std::string &text, const std::string &program);
 
-// Reads the file at 'path' for the current program. A missing file is not an error.
-ConfigFile loadConfig(const std::string &path);
+// Reads the file at 'path' for the section 'section' (empty: the current
+// program's name, see programName()). A missing file is not an error.
+ConfigFile loadConfig(const std::string &path, const std::string &section = std::string());
 
 // 'args' with the file's values added; a key already in 'args' wins. 'added'
 // receives "key=value, ..." of what came from the file.

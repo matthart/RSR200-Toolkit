@@ -27,7 +27,7 @@ std::string argOf(const SoapySDR::Kwargs &args, const char *key)
 // string wins over the file. Logs what the file added, once per call.
 SoapySDR::Kwargs withConfigFile(const SoapySDR::Kwargs &args, bool log)
 {
-    const rsr200::ConfigFile cfg = rsr200::loadConfig(rsr200::configPath(argOf(args, "config")));
+    const rsr200::ConfigFile cfg = rsr200::loadConfig(rsr200::configPath(argOf(args, "config")), argOf(args, "section"));
     if (!cfg.found) {
         if (log && !cfg.path.empty()) SoapySDR::logf(SOAPY_SDR_DEBUG, "RSR200: no settings file %s", cfg.path.c_str());
         return args;

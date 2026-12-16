@@ -1,8 +1,9 @@
 # Settings of the RSR200 driver, read each time the receiver opens.
 # Keys and values: see the settings table in the SoapyRSR200 README.
 # Lines before the first [section] apply in every program. A [section]
-# names a program by its .exe name: FoxSDR is cascade.exe, the rtl_tcp
-# server for welle.io is rsr200_tcp.exe. Device string arguments win.
+# names a program by its .exe name (FoxSDR is cascade.exe), or is chosen
+# with section=<name>: rsr200_tcp.exe section=welle-io reads [welle-io].
+# Device string and command line arguments win over this file.
 
 # ftdi_dll = C:\path\to\FTD3XXWU.dll
 
@@ -13,8 +14,17 @@
 # vhf_preamp = false
 # ant2 = off
 
-[rsr200_tcp]
-# welle.io (DAB, Band III) through rsr200_tcp: always the VHF input.
+[welle-io]
+# welle.io (DAB, Band III) through rsr200_tcp.exe section=welle-io
+# (start-welle-io.cmd does that): always the VHF input.
 input1 = vhf
 # vhf_preamp = true
+
+[rsr200_tcp]
+# Any other rtl_tcp program, with rsr200_tcp.exe started without section=.
+# Without input1 the input follows the frequency: HF1 below 66 MHz, else VHF.
+# input1 = hf1
 # ant1 = 12v
+
+# More rtl_tcp programs: one section each, e.g. [shortwave] with
+# rsr200_tcp.exe section=shortwave -p 1235

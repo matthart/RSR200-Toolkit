@@ -23,7 +23,7 @@
 #                 file as ftdi_dll (FoxSDR's folder is write-protected).
 # -NoPluginPath:  do not change SOAPY_SDR_PLUGIN_PATH; only build.
 # -SettingsFolder: folder for the module (modules<ABI>) and rsr200.conf, e.g.
-#                 C:\radio\RSR200_DLL. Default: %LOCALAPPDATA%\SoapyRSR200 for the
+#                 C:\radio\RSR200_CONFIG. Default: %LOCALAPPDATA%\SoapyRSR200 for the
 #                 module and %APPDATA%\SoapyRSR200\rsr200.conf.
 param(
     [string]$FoxsdrInstall = "$env:ProgramFiles\FoxSDR",
@@ -121,12 +121,16 @@ if (-not $NoPluginPath) {
     $current = [Environment]::GetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", "User")
     $parts = @()
     if ($current) { $parts = @($current.Split(";") | Where-Object { $_ -ne "" }) }
-    if ($mods -ne $defaultMods -and ($parts -contains $defaultMods)) {
-        # Moved to the settings folder: the old copy would register "rsr200" twice.
-        $parts = @($parts | Where-Object { $_ -ne $defaultMods })
+    # Earlier installs in another folder (the default one or an older settings
+    # folder) would register "rsr200" twice: take them out.
+    $stale = @($parts | Where-Object { $_ -ne $mods -and ($_ -eq $defaultMods -or (Test-Path (Join-Path $_ "rsr200_foxsdr.dll"))) })
+    foreach ($p in $stale) {
+        Get-ChildItem $p -Filter "rsr200*.dll" -ErrorAction SilentlyContinue | Remove-Item -Force
+        Write-Host "Removed the old driver folder $p from SOAPY_SDR_PLUGIN_PATH"
+    }
+    if ($stale.Count -gt 0) {
+        $parts = @($parts | Where-Object { $stale -notcontains $_ })
         [Environment]::SetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", ($parts -join ";"), "User")
-        Get-ChildItem $defaultMods -Filter "rsr200*.dll" -ErrorAction SilentlyContinue | Remove-Item -Force
-        Write-Host "Removed $defaultMods from SOAPY_SDR_PLUGIN_PATH"
     }
     if ($parts -notcontains $mods) {
         [Environment]::SetEnvironmentVariable("SOAPY_SDR_PLUGIN_PATH", (($parts + $mods) -join ";"), "User")

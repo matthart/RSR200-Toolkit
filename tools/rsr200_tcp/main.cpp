@@ -9,7 +9,8 @@
 // Usage: rsr200_tcp [-a address] [-p port] [key=value ...]
 //   key=value: the same device arguments and settings as the SoapySDR driver
 //   (README), e.g. ant1=rla4 vhf_preamp=true ftdi_dll=C:\RSR200\FTD3XXWU.dll.
-//   The settings file rsr200.conf is read too, with the section [rsr200_tcp].
+//   The settings file rsr200.conf is read too: the section [rsr200_tcp], or
+//   [name] with section=name (one per client program).
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ConfigFile.hpp"
@@ -103,7 +104,9 @@ void usage()
                  "  key=value: device arguments and settings as in the SoapyRSR200 README,\n"
                  "  e.g. ant1=rla4 vhf_preamp=true ftdi_dll=C:\\RSR200\\FTD3XXWU.dll\n"
                  "  digital_gain=<dB> fixes the digital gain (default: automatic).\n"
-                 "Settings are also read from rsr200.conf, section [rsr200_tcp].\n",
+                 "  section=<name> reads [name] of rsr200.conf (default [rsr200_tcp]),\n"
+                 "  so each rtl_tcp program can have its own settings.\n"
+                 "  config=<file> names the settings file (default: RSR200_CONFIG).\n",
                  RSR200_VERSION);
 }
 
@@ -331,12 +334,15 @@ int main(int argc, char **argv)
     }
     logLine("rsr200_tcp %s", RSR200_VERSION);
 
-    ConfigFile cfg = loadConfig(configPath(argOf(opt.args, "config")));
+    // section=<name>: one section per rtl_tcp client, e.g. [welle-io] on VHF and
+    // [rsr200_tcp] (the default, the exe's name) for the others.
+    ConfigFile cfg = loadConfig(configPath(argOf(opt.args, "config")), argOf(opt.args, "section"));
     std::string added;
     Args args = mergeConfig(opt.args, cfg, added);
     if (cfg.found) {
         for (const auto &w : cfg.warnings) logLine("WARNING: %s, %s", cfg.path.c_str(), w.c_str());
-        logLine("settings file %s: %s", cfg.path.c_str(), added.empty() ? "nothing to add" : added.c_str());
+        std::string sec = argOf(opt.args, "section").empty() ? programName() : argOf(opt.args, "section");
+        logLine("settings file %s, section [%s]: %s", cfg.path.c_str(), sec.c_str(), added.empty() ? "nothing to add" : added.c_str());
     }
     // rtl_tcp clients ask for exact rates such as 2.048 MSps: move the ADC clock.
     if (!args.count("auto_clock")) args["auto_clock"] = "true";

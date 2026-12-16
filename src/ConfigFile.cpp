@@ -131,7 +131,7 @@ ConfigFile parseConfig(const std::string &text, const std::string &program)
     return cfg;
 }
 
-ConfigFile loadConfig(const std::string &path)
+ConfigFile loadConfig(const std::string &path, const std::string &section)
 {
     ConfigFile cfg;
     if (path.empty()) return cfg;
@@ -144,7 +144,7 @@ ConfigFile loadConfig(const std::string &path)
     ss << f.rdbuf();
     std::string text = ss.str();
     if (text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3); // Notepad's UTF-8 BOM
-    cfg = parseConfig(text, programName());
+    cfg = parseConfig(text, section.empty() ? programName() : withoutExe(trim(section)));
     cfg.path = path;
     cfg.found = true;
     return cfg;

@@ -85,6 +85,17 @@ static void testConfigFile()
     CHECK(configPath("/tmp/x.conf") == "/tmp/x.conf");
     CHECK(configPath("").find("rsr200.conf") != std::string::npos || configPath("").empty());
     CHECK(!loadConfig("/nonexistent/rsr200.conf").found);
+    {
+        const char *path = "test_rsr200_section.conf";
+        FILE *f = std::fopen(path, "wb");
+        std::fputs("ftdi_dll = x\n[welle-io]\ninput1 = vhf\n[rsr200_tcp]\ninput1 = hf1\n", f);
+        std::fclose(f);
+        ConfigFile w = loadConfig(path, "welle-io");
+        CHECK(w.found && w.values["input1"] == "vhf" && w.values["ftdi_dll"] == "x");
+        ConfigFile t = loadConfig(path, "RSR200_TCP.exe");
+        CHECK(t.values["input1"] == "hf1");
+        std::remove(path);
+    }
 }
 
 int main()

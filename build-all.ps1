@@ -51,7 +51,7 @@ function Run-Step([string]$name, [scriptblock]$body) {
     }
 }
 
-# --- Settings folder: rsr200.conf and the FoxSDR module, e.g. C:\radio\RSR200_DLL ---
+# --- Settings folder: rsr200.conf and the FoxSDR module, e.g. C:\radio\RSR200_CONFIG ---
 $settings = Get-Setting "Settings"
 if ($settings) {
     Run-Step "Settings" {

@@ -39,8 +39,11 @@ if ($Install -ne "") {
     Write-Host "Copied to $Install"
     if ($FtdiDll -ne "") {
         if (-not (Test-Path $FtdiDll)) { throw "$FtdiDll not found" }
-        Copy-Item $FtdiDll $Install -Force
-        Write-Host "Copied $(Split-Path -Leaf $FtdiDll) to $Install"
+        $target = Join-Path $Install (Split-Path -Leaf $FtdiDll)
+        if ([System.IO.Path]::GetFullPath($FtdiDll) -ne [System.IO.Path]::GetFullPath($target)) {
+            Copy-Item $FtdiDll $Install -Force
+            Write-Host "Copied $(Split-Path -Leaf $FtdiDll) to $Install"
+        }
     }
     if ($WelleIo -ne "") {
         $welleExe = Join-Path $WelleIo "welle-io.exe"
@@ -50,7 +53,8 @@ if ($Install -ne "") {
 @echo off
 rem Starts the RSR200 rtl_tcp server in its own window, then welle.io.
 rem In welle.io choose rtl_tcp, address 127.0.0.1, port 1234 (once).
-start "RSR200 rtl_tcp server" "%~dp0rsr200_tcp.exe" %*
+rem section=welle-io: the server reads [welle-io] of rsr200.conf (VHF input).
+start "RSR200 rtl_tcp server (welle.io)" "%~dp0rsr200_tcp.exe" section=welle-io %*
 timeout /t 3 /nobreak >nul
 start "" "$welleExe"
 "@ | Set-Content -Encoding ASCII $cmd
