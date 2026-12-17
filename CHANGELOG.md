@@ -17,7 +17,14 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   loaded at run time): `tools/rsr200_tcp/build-linux.sh`, udev rule
   `60-rsr200.rules`. The SoapySDR driver uses the same USB code. Not yet tried
   on a real RSR200 under Linux.
-* New sensor `level`: power of the delivered I/Q in dBFS.
+* What the server window shows is on the control port too: `log` lines and
+  keys for the client, requested and actual rate, resampling, ADC clock,
+  decimation, bits, channels, ATT, packets (with `packets_reset`), GPS lock,
+  driver version. The built-in page shows them in a status table and a log.
+* New sensors `level` (power of the delivered I/Q in dBFS), `packets`,
+  `gps_locked`, `decimation`, `channels`; new setting `auto_att_hold` (µs).
+* Writable over the control port too: `adc_clock`, `auto_clock`,
+  `gps_control`, `bits`, `iq_swap`.
 * Once a control tool picks the input or diversity, `rsr200_tcp` no longer
   switches HF1/VHF by frequency (`auto_input=true` turns that back on).
 

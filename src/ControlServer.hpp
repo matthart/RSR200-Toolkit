@@ -12,6 +12,7 @@
 #include "Receiver.hpp"
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -50,6 +51,10 @@ public:
     // Sends changed state now instead of at the next poll (4 per second).
     void changed();
 
+    // Sends "log <text>" to every client, as the host's console shows it.
+    // The last 200 lines also go to each new client after the state.
+    void log(const std::string &text);
+
 private:
     struct Client;
 
@@ -80,6 +85,9 @@ private:
     std::mutex _stateMutex; // guards _last and serialises calls to the host
     Args _last;
     std::atomic<bool> _changed{false};
+
+    std::mutex _logMutex;
+    std::deque<std::string> _logHistory;
 };
 
 // Keys the control port offers for a Receiver: settings, sensors, link.

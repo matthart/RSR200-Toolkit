@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -107,7 +108,8 @@ const std::vector<std::string> &receiverControlKeys()
 {
     static const std::vector<std::string> keys = {"antenna", "input1", "input2", "dsp_mode", "div_magnitude",
                                                   "div_phase", "ant1", "ant2", "rla4_dir1", "rla4_dir2",
-                                                  "gain1", "gain2", "vhf_preamp", "auto_att"};
+                                                  "gain1", "gain2", "vhf_preamp", "auto_att", "auto_att_hold",
+                                                  "adc_clock", "auto_clock", "gps_control", "bits", "iq_swap"};
     return keys;
 }
 
@@ -118,6 +120,7 @@ Args receiverControlState(Receiver &rx)
     std::snprintf(b, sizeof(b), "%04u", unsigned(rx.serial()));
     s["serial"] = b;
     s["firmware"] = rx.firmwareText();
+    s["driver_version"] = RSR200_VERSION;
     for (const auto &k : receiverControlKeys()) {
         try {
             s[k] = k == "antenna" ? rx.antenna() : rx.readSetting(k);
@@ -128,8 +131,14 @@ Args receiverControlState(Receiver &rx)
     s["frequency"] = b;
     std::snprintf(b, sizeof(b), "%.0f", rx.sampleRate());
     s["sample_rate"] = b;
-    for (const char *k : {"temperature", "gps_correction", "overload", "overload1", "overload2", "auto_att_active", "level"})
+    s["rate_actual"] = b;
+    std::snprintf(b, sizeof(b), "%+d", int(std::lround(rx.gain())));
+    s["att"] = b;
+    for (const char *k : {"temperature", "gps_correction", "gps_locked", "overload", "overload1", "overload2", "auto_att_active",
+                          "level", "packets", "decimation", "channels"})
         s[k] = rx.readSensor(k);
+    s["packets_lost"] = rx.readSensor("lost_packets");
+    s["packets_dropped"] = rx.readSensor("dropped_packets");
     // The USB transport describes itself as "USB ..."; a LAN one as "LAN <address>[:port]".
     const std::string c = rx.connection();
     if (c.compare(0, 4, "LAN ") == 0) {
@@ -145,6 +154,10 @@ Args receiverControlState(Receiver &rx)
 
 std::string receiverControlSet(Receiver &rx, const std::string &key, const std::string &value)
 {
+    if (key == "packets_reset") {
+        rx.resetCounters();
+        return "";
+    }
     const auto &keys = receiverControlKeys();
     if (std::find(keys.begin(), keys.end(), key) == keys.end()) return "not writable";
     if (value.empty()) return "no value";
@@ -177,6 +190,8 @@ button.on{background:#2563eb;color:#fff;border-color:#2563eb}
 input[type=range]{width:100%}label{display:block;margin-top:6px}
 .off fieldset{opacity:.45;pointer-events:none}
 table{border-collapse:collapse;font:12px monospace}td{padding:1px 8px 1px 0}
+#info{font:13px system-ui,sans-serif}#info td:first-child{color:#666}
+#log{font:11px monospace;height:160px;overflow:auto;margin:0;white-space:pre-wrap}
 </style></head><body>
 <h1>RSR200 control</h1><div id="st">connecting...</div>
 <div id="ui">
@@ -193,9 +208,27 @@ table{border-collapse:collapse;font:12px monospace}td{padding:1px 8px 1px 0}
 <label>Output level: <span id="v_level"></span> dBFS</label>
 </fieldset>
 </div>
+<fieldset><legend>Status</legend><table id="info"></table></fieldset>
+<fieldset><legend>Log</legend><pre id="log"></pre></fieldset>
 <details><summary>All values</summary><table id="all"></table></details>
 <script>
-var s={},ws,ui=document.getElementById('ui');
+var s={},ws,ui=document.getElementById('ui'),logs=[];
+function esc(v){return String(v).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function mhz(v){return v?(v/1e6).toFixed(6).replace(/0+$/,'').replace(/\.$/,'')+' MHz':'-'}
+function msps(v){return v?(v/1e6).toFixed(6)+' MSps':'-'}
+var INFO=[['Program',function(){return s.client?s.client+' connected':'no client'+(s.listen?', waiting on '+s.listen:'')}],
+ ['Frequency',function(){return mhz(+s.frequency)}],
+ ['Sample rate',function(){return s.rate_requested?msps(+s.rate_requested)+(s.resampling=='true'?' (RSR200 '+msps(+s.sample_rate)+', resampled)':''):msps(+s.sample_rate)}],
+ ['ADC clock',function(){return s.adc_clock?s.adc_clock+' MHz / '+(s.decimation||'?')+', '+(s.bits||'?')+' bit, '+(s.channels||'?')+' channel'+(s.channels=='2'?'s':''):'-'}],
+ ['Packets',function(){return (s.packets||'0')+' received, '+(s.packets_lost||'0')+' lost, '+(s.packets_dropped||'0')+' dropped'}],
+ ['Gain',function(){return s.client_gain?s.client_gain+' dB \u2192 ATT '+s.att+' dB':(s.att?'ATT '+s.att+' dB':'-')}],
+ ['Digital gain',function(){return (s.digital_gain=='auto'?'auto, ':'')+(s.digital_gain_db||'-')+' dB'}],
+ ['Input',function(){return (s.antenna||'-')+(s.auto_input=='true'?' (follows frequency)':'')+(s.vhf_preamp=='true'?', VHF preamp':'')}],
+ ['Level',function(){return s.level?s.level+' dBFS':'-'}],
+ ['Overload',function(){return s.overload=='true'?'YES':'no'}],
+ ['Temperature',function(){return s.temperature?s.temperature+' \u00b0C':'-'}],
+ ['GPS',function(){return s.gps_locked=='true'?'locked, correction '+s.gps_correction:'no GPS lock'}],
+ ['RSR200',function(){return 'serial '+(s.serial||'?')+', firmware '+(s.firmware||'?')+', '+(s.link||'')+', driver '+(s.driver_version||'?')}]];
 function send(t){if(ws&&ws.readyState==1)ws.send(t)}
 document.querySelectorAll('button[data-k]').forEach(function(b){b.onclick=function(){send('set '+b.dataset.k+'='+b.dataset.v)}});
 document.querySelectorAll('input[data-k]').forEach(function(r){r.oninput=function(){send('set '+r.dataset.k+'='+r.value)}});
@@ -205,15 +238,17 @@ function show(){
  ['rla4_dir1','div_magnitude','div_phase','level'].forEach(function(k){var e=document.getElementById('v_'+k);if(e)e.textContent=s[k]||'-'});
  var ext=s.control=='external';ui.className=ext?'':'off';
  document.getElementById('st').textContent=(s.host||'?')+' \u00b7 RSR200 '+(s.serial||'')+' \u00b7 '+(s.link||'')+' \u00b7 '+(ext?'control: this panel':'control: '+(s.host||'host')+' (panel disabled)');
- var h='';Object.keys(s).sort().forEach(function(k){h+='<tr><td>'+k+'</td><td>'+s[k]+'</td></tr>'});document.getElementById('all').innerHTML=h;
+ var t='';INFO.forEach(function(r){t+='<tr><td>'+r[0]+'</td><td>'+esc(r[1]())+'</td></tr>'});document.getElementById('info').innerHTML=t;
+ var h='';Object.keys(s).sort().forEach(function(k){h+='<tr><td>'+esc(k)+'</td><td>'+esc(s[k])+'</td></tr>'});document.getElementById('all').innerHTML=h;
 }
 function connect(){
  ws=new WebSocket('ws://'+location.host+'/ws');
  ws.onmessage=function(e){e.data.split('\n').forEach(function(l){
   var m=/^RSR200 \d+ (.*)$/.exec(l);if(m){m[1].split(' ').forEach(function(p){var i=p.indexOf('=');if(i>0)s[p.slice(0,i)]=p.slice(i+1)})}
   if(l.indexOf('state ')==0){var p=l.slice(6),i=p.indexOf('=');s[p.slice(0,i)]=p.slice(i+1)}
+  if(l.indexOf('log ')==0){logs.push(l.slice(4));if(logs.length>200)logs.shift();var g=document.getElementById('log'),end=g.scrollTop+g.clientHeight>=g.scrollHeight-4;g.textContent=logs.join('\n');if(end)g.scrollTop=g.scrollHeight}
   if(l.indexOf('error ')==0)document.getElementById('st').textContent=l;});show()};
- ws.onclose=function(){document.getElementById('st').textContent='not connected, retrying...';ui.className='off';setTimeout(connect,2000)};
+ ws.onopen=function(){logs=[]};ws.onclose=function(){document.getElementById('st').textContent='not connected, retrying...';ui.className='off';setTimeout(connect,2000)};
 }
 connect();
 </script></body></html>
@@ -384,6 +419,19 @@ void ControlServer::stop()
 }
 
 void ControlServer::changed() { _changed = true; }
+
+void ControlServer::log(const std::string &text)
+{
+    std::string line = "log " + text;
+    for (auto &ch : line)
+        if (ch == '\n' || ch == '\r') ch = ' ';
+    {
+        std::lock_guard<std::mutex> lock(_logMutex);
+        _logHistory.push_back(line);
+        while (_logHistory.size() > 200) _logHistory.pop_front();
+    }
+    if (_run) broadcast({line});
+}
 
 Args ControlServer::currentState()
 {
@@ -585,6 +633,14 @@ void ControlServer::serve(std::shared_ptr<Client> c)
             s = currentState();
         }
         for (const auto &kv : s) sendLine(*c, "state " + kv.first + "=" + kv.second);
+    }
+    {
+        std::deque<std::string> history;
+        {
+            std::lock_guard<std::mutex> lock(_logMutex);
+            history = _logHistory;
+        }
+        for (const auto &l : history) sendLine(*c, l);
     }
 
     if (!c->ws) {

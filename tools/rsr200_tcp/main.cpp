@@ -67,16 +67,21 @@ using namespace rsr200;
 namespace {
 
 std::mutex gLogMutex;
+std::atomic<rsr200::ControlServer *> gControl{nullptr}; // gets every log line too
 
 void logLine(const char *fmt, ...)
 {
-    std::lock_guard<std::mutex> lock(gLogMutex);
+    char buf[1024];
     va_list ap;
     va_start(ap, fmt);
-    std::vfprintf(stderr, fmt, ap);
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    std::fputc('\n', stderr);
-    std::fflush(stderr);
+    {
+        std::lock_guard<std::mutex> lock(gLogMutex);
+        std::fprintf(stderr, "%s\n", buf);
+        std::fflush(stderr);
+    }
+    if (rsr200::ControlServer *c = gControl.load()) c->log(buf);
 }
 
 void receiverLog(LogLevel level, const std::string &msg)
@@ -188,6 +193,9 @@ struct Shared {
     std::atomic<double> digitalGainDb{30.0};
     std::mutex clientMutex;
     std::string client;                     // address of the rtl_tcp client, "" = none
+    std::atomic<double> clientRate{0};      // sample rate the client asked for, Hz
+    std::atomic<double> clientGain{-1};     // the client's tuner gain, dB; < 0 = not set
+    std::string listen;                     // address:port of the rtl_tcp server, set before the control port starts
 };
 
 // Changes the sample rate by a small factor. The ADC clock can be set in
@@ -303,6 +311,7 @@ public:
 
     void setRate(double rate)
     {
+        _shared.clientRate = rate;
         _rx.setSampleRate(rate);
         resampler.setRates(_rx.sampleRate(), rate);
         logLine("sample rate %.6f MSps: the RSR200 runs at %.6f MSps%s", rate / 1e6, _rx.sampleRate() / 1e6,
@@ -328,6 +337,7 @@ private:
     {
         double att = std::max(double(GAIN_MIN_DB), std::min(double(GAIN_MAX_DB), GAIN_MIN_DB + dB));
         _rx.setGain(std::round(att));
+        _shared.clientGain = dB;
         logLine("gain %.1f dB -> ATT %+d dB", dB, int(std::round(att)));
     }
 
@@ -349,8 +359,16 @@ ControlServer::Host controlHost(Receiver &rx, Shared &shared)
         std::snprintf(b, sizeof(b), "%.1f", shared.digitalGainDb.load());
         s["digital_gain"] = shared.autoGain ? "auto" : b;
         s["digital_gain_db"] = b;
+        s["listen"] = shared.listen;
         std::lock_guard<std::mutex> lock(shared.clientMutex);
         s["client"] = shared.client;
+        const bool connected = !shared.client.empty();
+        s["clients"] = connected ? "1" : "0";
+        std::snprintf(b, sizeof(b), "%.0f", shared.clientRate.load());
+        s["rate_requested"] = connected && shared.clientRate > 0 ? b : "";
+        std::snprintf(b, sizeof(b), "%.1f", shared.clientGain.load());
+        s["client_gain"] = connected && shared.clientGain >= 0 ? b : "";
+        s["resampling"] = connected && shared.clientRate > 0 && std::fabs(shared.clientRate - rx.sampleRate()) > 0.5 ? "true" : "false";
         return s;
     };
     h.set = [&rx, &shared](const std::string &key, const std::string &value) -> std::string {
@@ -433,6 +451,8 @@ int main(int argc, char **argv)
     }
     logLine("RSR200 serial %04u, firmware %s", unsigned(rx->serial()), rx->firmwareText().c_str());
 
+    shared.listen = opt.address + ":" + std::to_string(opt.port);
+
     // Control port for the panel and other tools, next to the rtl_tcp client
     std::unique_ptr<ControlServer> control;
     const std::string cport = argOf(args, "control_port");
@@ -444,6 +464,7 @@ int main(int argc, char **argv)
         control->setWebRoot(argOf(args, "panel_dir"));
         std::string err;
         if (control->start(caddr, p, err)) {
+            gControl = control.get();
             logLine("control port %s:%d - open http://%s:%d/ for the control panel", caddr.c_str(), control->port(),
                     caddr == "0.0.0.0" ? "127.0.0.1" : caddr.c_str(), control->port());
         } else {
@@ -536,6 +557,8 @@ int main(int argc, char **argv)
         {
             std::lock_guard<std::mutex> lock(shared.clientMutex);
             shared.client.clear();
+            shared.clientGain = -1;
+            shared.clientRate = 0;
         }
         logLine("client %s disconnected", peerText);
     }

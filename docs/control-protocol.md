@@ -40,11 +40,14 @@ state <key>=<value>                        a value; after the greeting all of th
                                            later each change, to every client
 ok                                         the last command worked
 error <text>                               the last command failed, nothing more was done
+log <text>                                 a line of the host's console log ("client
+                                           127.0.0.1 connected", "frequency 220.000000 MHz")
 pong                                       answer to ping
 info <text>                                text for people (help)
 ```
 
-After the greeting the server sends `state` for every key, without an `ok`.
+After the greeting the server sends `state` for every key, without an `ok`,
+then the last 200 `log` lines, so a panel can fill its activity list.
 From then on it polls 4 times a second (and at once after a `set`) and sends
 `state` for each key whose value changed, whoever changed it: a panel, the
 host program (OnAir's own dialog, an rtl_tcp client's frequency), or the
@@ -90,6 +93,13 @@ Writable (as in the driver's settings, see README):
 | `gain1`, `gain2` | -28 .. 7 dB, attenuator of each channel |
 | `vhf_preamp` | `true`, `false` |
 | `auto_att` | 0 .. 5, automatic attenuator threshold, 0 = off |
+| `auto_att_hold` | µs the automatic attenuator stays on, default 100000. The receiver counts it in 24 bits of ADC clocks, so at most about 134000 µs at 125 MHz; reading it gives the value in use. |
+| `adc_clock` | 70 .. 200 MHz in 0.1 MHz steps (moves the sample rate) |
+| `auto_clock` | `true`: the ADC clock moves to reach the requested rate |
+| `gps_control` | `true`: GPS disciplines the clock |
+| `bits` | `auto`, `16`, `24` on USB |
+| `iq_swap` | `true`, `false` |
+| `packets_reset` | any value: sets `packets`, `packets_lost`, `packets_dropped` back to 0 (write-only) |
 
 Read-only:
 
@@ -97,12 +107,19 @@ Read-only:
 |---|---|
 | `control` | `external` or `host`, see above |
 | `serial`, `firmware` | e.g. `0023`, `2.25` |
+| `driver_version` | version of this code, e.g. `1.2.0` |
 | `link` | `usb` or `lan` |
 | `address` | the RSR200's IP address with `link=lan`, else empty |
-| `frequency`, `sample_rate` | Hz, as the host program set them |
+| `frequency` | Hz, as the host program set it |
+| `sample_rate`, `rate_actual` | Hz the RSR200 delivers (the same value) |
+| `decimation` | ADC clock / sample rate, e.g. `64` |
+| `channels` | channels on USB, `1` or `2` |
+| `att` | dB, attenuator of the delivered channel |
+| `packets`, `packets_lost`, `packets_dropped` | USB packets received, lost on the way (counter gaps), dropped because the program read too slowly |
 | `level` | power of the delivered I/Q in dBFS (0 = full scale), averaged over about 64k samples; empty while nothing streams. For a noise bar and a "find the null" sweep of `div_phase`/`div_magnitude`. |
 | `temperature` | °C |
 | `gps_correction` | clock correction from the GPS |
+| `gps_locked` | `true` while the GPS gives a valid value |
 | `overload`, `overload1`, `overload2` | `true` while an ADC overloads |
 | `auto_att_active` | `true` while the automatic attenuator is active |
 
@@ -114,6 +131,11 @@ Host-specific keys, `rsr200_tcp`:
 | `digital_gain` | `auto` or dB of the 8-bit output's digital gain. Writable. |
 | `digital_gain_db` | the digital gain in use, dB |
 | `client` | address of the connected rtl_tcp client, empty without one |
+| `clients` | number of rtl_tcp clients, `0` or `1` |
+| `listen` | address:port of the rtl_tcp server, e.g. `127.0.0.1:1234` |
+| `rate_requested` | Hz the rtl_tcp client asked for, empty without a client |
+| `resampling` | `true` when `rsr200_tcp` resamples to `rate_requested` |
+| `client_gain` | dB of tuner gain the client set, empty without one |
 
 A tool should ignore keys it does not know: later versions add keys, and the
 greeting's number goes up only for changes that break existing tools.

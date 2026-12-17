@@ -96,6 +96,7 @@ Settings (in OnAir: **Radio settings**, in this order):
 | `auto_clock` | Exact sample rates | true / false | Change the ADC clock to hit the sample rate exactly (default false) |
 | `bits` | Sample width | auto / 16 / 24 | Sample width on USB |
 | `auto_att` | Auto attenuator threshold | 0 - 5 | 0 = off, 1..5 = -6 .. -30 dB threshold. When on, all data is 12 dB lower |
+| `auto_att_hold` | Auto attenuator hold time | µs | Default 100000; at most 2^24 ADC clocks (about 134000 µs at 125 MHz) |
 | `gps_control` | GPS clock control | true / false | GPS correction of the ADC clock (default on) |
 | `iq_swap` | Swap I and Q | true / false | Mirror the spectrum, only if signals appear on the wrong side |
 

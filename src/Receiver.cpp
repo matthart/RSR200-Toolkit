@@ -109,7 +109,7 @@ Receiver::Receiver(std::unique_ptr<Transport> transport, const Args &args, LogFu
     if (!arg("antenna").empty()) setAntenna(arg("antenna"));
     static const char *const late[] = {"input1", "input2", "dsp_mode", "div_input2", "div_magnitude", "div_phase", "vhf_preamp",
                                        "ant1", "ant2", "rla4_dir1", "rla4_dir2", "antenna_power",
-                                       "gain1", "gain2", "auto_att"};
+                                       "gain1", "gain2", "auto_att_hold", "auto_att"};
     for (const char *k : late)
         if (!arg(k).empty()) writeSetting(k, arg(k));
     if (!arg("gain").empty()) setGain(std::stod(arg("gain")));
@@ -381,8 +381,9 @@ void Receiver::applyAttenuator()
 void Receiver::applyAutoAtt()
 {
     Reply r;
-    // Hold about 0.5 s; compensation gain = nominal 16 dB of the attenuator (4.7).
-    const uint32_t hold = std::min<uint32_t>(0xFFFFFF, uint32_t(_adcClock10 * 1e5 * 0.1));
+    // Hold time in ADC clocks, at most 2^24 - 1 (about 0.13 s at 125 MHz);
+    // compensation gain = nominal 16 dB of the attenuator (4.7).
+    const uint32_t hold = uint32_t(std::min(double(0xFFFFFF), std::max(1.0, _adcClock10 * 1e5 * _autoAttHoldUs * 1e-6)));
     const uint8_t thr = uint8_t(_autoAttThreshold);
     transact([&](uint32_t n) { return cmdAutoAtt(n, thr, hold, 6461, 6461); }, CMD_AUTO_ATT, r, "set auto attenuator");
     if (r.data[0] != 0) logf(LOG_WARNING, "RSR200: auto attenuator settings refused (%u)", unsigned(r.data[0]));
@@ -407,6 +408,13 @@ size_t Receiver::samplesPerPacket() const
 {
     std::lock_guard<std::mutex> lock(_cfgMutex);
     return layoutFor(_decimExp, _bitsSetting).samplesPerPacket();
+}
+
+void Receiver::resetCounters()
+{
+    _packets = 0;
+    _lostPackets = 0;
+    _droppedPackets = 0;
 }
 
 void Receiver::activate()
@@ -612,6 +620,12 @@ std::string Receiver::readSensor(const std::string &key) const
 {
     if (key == "lost_packets") return std::to_string(_lostPackets.load());
     if (key == "dropped_packets") return std::to_string(_droppedPackets.load());
+    if (key == "packets") return std::to_string(_packets.load());
+    if (key == "decimation" || key == "channels") {
+        std::lock_guard<std::mutex> lock(_cfgMutex);
+        if (key == "decimation") return std::to_string(2u << _decimExp);
+        return twoChannelPath() ? "2" : "1";
+    }
     if (key == "level") {
         const double p = _levelPower.load();
         if (p < 0 || !_streaming) return "";
@@ -630,6 +644,7 @@ std::string Receiver::readSensor(const std::string &key) const
     if (key == "overload1") return fromBool(_status.overload1);
     if (key == "overload2") return fromBool(_status.overload2);
     if (key == "auto_att_active") return fromBool(_status.autoAttActive);
+    if (key == "gps_locked") return fromBool(_status.gpsValid);
     throw std::runtime_error("RSR200: sensor " + key + " unknown");
 }
 
@@ -723,6 +738,9 @@ void Receiver::writeSetting(const std::string &key, const std::string &value)
     } else if (key == "auto_att") {
         _autoAttThreshold = unsigned(std::min(5, std::max(0, std::stoi(value))));
         applyAutoAtt();
+    } else if (key == "auto_att_hold") {
+        _autoAttHoldUs = unsigned(std::min(10000000L, std::max(1L, std::lround(std::stod(value)))));
+        applyAutoAtt();
     } else if (key == "gps_control") {
         _gpsControl = toBool(value);
         applyAdcClock();
@@ -755,6 +773,11 @@ std::string Receiver::readSetting(const std::string &key) const
     if (key == "vhf_preamp") return fromBool(_vhfPreamp);
     if (key == "antenna_power") return fromBool(_ant[mainUnit()] != AntCtrl::Off);
     if (key == "auto_att") return std::to_string(_autoAttThreshold);
+    if (key == "auto_att_hold") {
+        // What the receiver can do: the hold counter has 24 bits of ADC clocks
+        const double maxUs = double(0xFFFFFF) / (_adcClock10 * 1e5) * 1e6;
+        return std::to_string(unsigned(std::min(double(_autoAttHoldUs), std::floor(maxUs))));
+    }
     if (key == "gps_control") return fromBool(_gpsControl);
     if (key == "iq_swap") return fromBool(_iqSwap);
     throw std::runtime_error("RSR200: setting " + key + " unknown");

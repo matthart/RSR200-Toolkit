@@ -174,6 +174,30 @@ static void testControlPort(int cport)
     sendText(a, "get level\n");
     std::string level = readUntil(a, "state level=");
     CHECK(level.size() > 12 && level.find('.') != std::string::npos); // dBFS while streaming
+    // What the server window shows: values and log lines
+    sendText(a, "get rate_requested rate_actual resampling client_gain att listen clients decimation driver_version\n");
+    CHECK(readUntil(a, "state rate_requested=") == "state rate_requested=2048000");
+    CHECK(readUntil(a, "state rate_actual=") == "state rate_actual=2048438"); // 131.1 MHz / 64
+    CHECK(readUntil(a, "state resampling=") == "state resampling=true");
+    CHECK(readUntil(a, "state client_gain=") == "state client_gain=25.4");
+    CHECK(readUntil(a, "state att=") == "state att=+0"); // HF2 delivered: channel 2's ATT
+    CHECK(readUntil(a, "state listen=") == "state listen=127.0.0.1:41234");
+    CHECK(readUntil(a, "state clients=") == "state clients=1");
+    CHECK(readUntil(a, "state decimation=") == "state decimation=64");
+    CHECK(readUntil(a, "state driver_version=") == std::string("state driver_version=") + RSR200_VERSION);
+    CHECK(readUntil(a, "ok") == "ok");
+    sendText(a, "set packets_reset=1 auto_att_hold=50000\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    sendText(a, "get auto_att_hold\n");
+    CHECK(readUntil(a, "state auto_att_hold=") == "state auto_att_hold=50000");
+    {
+        socket_t l = connectTo(cport); // a new client gets the recent log
+        std::string seenLog;
+        readUntil(l, "log frequency 178.352000 MHz", &seenLog);
+        CHECK(seenLog.find("log client 127.0.0.1 connected") != std::string::npos);
+        CHECK(seenLog.find("log frequency 178.352000 MHz") != std::string::npos);
+        CLOSESOCK(l);
+    }
     sendText(a, "set antenna=HF1 auto_input=true\n");
     CHECK(readUntil(a, "ok") == "ok");
     CLOSESOCK(a);

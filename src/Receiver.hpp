@@ -84,10 +84,13 @@ public:
 
     // Sensors: temperature, gps_correction, overload, auto_att_active,
     // lost_packets, dropped_packets, level (power of the delivered I/Q in
-    // dBFS, averaged over about 64k samples). Empty while there is no valid value.
+    // dBFS, averaged over about 64k samples), packets (received), gps_locked,
+    // decimation, channels (1 or 2 sent). Empty while there is no valid value.
+    // Setting auto_att_hold: hold time of the auto attenuator in µs.
     std::string readSensor(const std::string &key) const;
 
     // Stream
+    void resetCounters(); // packets, lost_packets, dropped_packets back to 0
     void activate();
     void deactivate();
     // Reads up to `n` interleaved IQ samples into `out` (float or int16 pairs).
@@ -147,6 +150,7 @@ private:
     int _att[2] = {7, 7};                           // 0..35, 7 = 0 dB
     double _divMagnitude = 1.0, _divPhase = 0.0;
     unsigned _autoAttThreshold = 0;
+    unsigned _autoAttHoldUs = 100000; // how long the auto attenuator stays on, µs
     double _frequency = 10e6;
     std::atomic<bool> _iqSwap{false};
 
