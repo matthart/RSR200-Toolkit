@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSR200 control panel</title>
+<!--
+  RSR200 control panel: one page for both hosts, the SoapySDR driver (OnAir,
+  SDRangel, FoxSDR ...) and rsr200_tcp. It talks to the control port over the
+  WebSocket /ws of the page's own address; protocol: docs/control-protocol.md.
+  No external files: the hosts serve it from memory.
+  SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<style>
+:root{--bg:#0b0d10;--panel:#15191f;--head:#11151a;--well:#0f1216;--line:#262c35;--line2:#333b46;--text:#e6e9ee;--dim:#9aa4b2;--soft:#b9c1cc;--acc:#f2a93b;--acc-ink:#1a1305;--ok:#3ddc84;--bad:#ff6b5b;--blue:#5aa9ff;--sel:#2b323c;
+  --mono:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;--sans:Inter,"Segoe UI",system-ui,-apple-system,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:13px/1.35 var(--sans)}
+body{padding:10px}
+body.pip{padding:0}
+button{font:inherit;color:inherit;cursor:pointer}
+button:disabled,input:disabled,select:disabled{cursor:not-allowed}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+fieldset:disabled .ctl{opacity:.55}
+input[type=range]{width:100%;accent-color:var(--acc)}
+input[type=checkbox]{accent-color:var(--acc);width:18px;height:18px;margin:0}
+input[type=text],select{font:13px var(--mono);color:var(--text);background:var(--well);border:1px solid var(--line2);border-radius:6px;height:30px;padding:0 8px;min-width:0}
+.mono{font-family:var(--mono)}
+.cap{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.dim{color:var(--dim)}
+.app{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+body.pip .app{border:0;border-radius:0;min-height:100vh}
+.app.window{width:400px;max-width:100%}
+body.pip .app.window{width:100%}
+.app.strip{width:100%;min-width:720px}
+.head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--head)}
+.strip .head{padding:0 8px 0 14px;min-height:44px;gap:12px;border-bottom:0}
+.dot{width:10px;height:10px;border-radius:5px;flex-shrink:0;background:#6b7480}
+.dot.external{background:var(--ok)}.dot.host{background:var(--acc)}
+.title{display:flex;flex-direction:column;flex-grow:1;min-width:0}
+.title b{font-size:14px}
+.sub{font:11px var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon{width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:6px;border:1px solid var(--line2);background:transparent;color:var(--soft);padding:0;flex-shrink:0}
+.icon.on{background:var(--acc);color:var(--acc-ink);border:0}
+.icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.summary{padding:9px 12px;font:12px/1.4 var(--mono)}
+.banner{display:flex;flex-direction:column;gap:2px;padding:10px 12px;background:#1c2027}
+.banner.external{background:#123224}.banner.host{background:#33270f}
+.banner b{font-size:13px}.banner span{font-size:12px;color:var(--soft)}
+.pbar{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.pbar select{flex-grow:1}
+.changed{font-size:11px;color:var(--acc)}
+.btn{height:30px;padding:0 10px;border-radius:6px;font-size:12px;border:1px solid var(--line2);background:var(--panel)}
+.btn.primary{background:var(--acc);color:var(--acc-ink);border:0;font-weight:600}
+.btn.primary:disabled{background:#1f252d;color:#6b7480}
+.btn.danger{border-color:#5c2a24;color:#ff8a7a;background:transparent}
+.btn.big{height:40px;font-size:13px}
+.body{display:flex;flex-direction:column;gap:14px;padding:12px 12px 16px}
+.offline .body,.offline .compact{opacity:.35}
+.tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:48px;padding:0;border-radius:8px;background:var(--well);border:1px solid var(--line);position:relative}
+.tab b{font-size:12px}.tab small{font-size:10px;opacity:.75}
+.tab.on{background:var(--acc);color:var(--acc-ink);border:0}
+.tab .live{position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:3px;background:var(--ok)}
+.seg{display:grid;gap:4px;background:var(--well);padding:4px;border-radius:8px}
+.seg button{height:34px;border-radius:6px;border:0;background:transparent;color:var(--soft);font-size:13px}
+.seg button.on{background:var(--sel);color:#fff;font-weight:600}
+.pill{height:30px;padding:0 10px;border-radius:6px;font-size:12px;background:var(--well);color:#cdd4de;border:1px solid var(--line)}
+.pill.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+.col{display:flex;flex-direction:column;gap:6px}
+.row{display:flex;align-items:center;gap:6px}
+.between{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.big-val{font:20px var(--mono);color:var(--acc)}
+.card{background:var(--well);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.check{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px}
+.note{font-size:12px;color:var(--dim);line-height:1.45}
+.dirpick{position:relative;width:300px;height:164px;align-self:center}
+.dirpick svg{position:absolute;inset:0}
+.dirpick button{position:absolute;width:28px;height:28px;padding:0;border-radius:14px;font:10px var(--mono);background:var(--well);color:var(--soft);border:1px solid var(--line2)}
+.dirpick button.on{background:var(--acc);color:var(--acc-ink);border:0}
+.combos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.combo-text b{font-size:13px}.combo-text span{font-size:12px;color:var(--soft);line-height:1.5}.combo-text i{font-style:normal;font-size:12px;color:var(--acc);line-height:1.5}
+.meter{height:10px;background:#1f252d;border-radius:5px;overflow:hidden}
+.meter div{height:100%;border-radius:4px;background:var(--acc);transition:width .2s}
+.pad{width:240px;height:240px;align-self:center;position:relative;touch-action:none;cursor:crosshair}
+fieldset:disabled .pad{cursor:not-allowed}
+.pad span{position:absolute;font-size:10px;color:var(--dim);pointer-events:none}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+.small{height:30px;border-radius:6px;border:1px solid var(--line2);background:var(--panel);font:12px var(--mono);padding:0 6px}
+.subtabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;background:var(--well);padding:3px;border-radius:8px}
+.subtabs button{height:30px;padding:0;border-radius:6px;border:0;background:transparent;color:var(--soft);font-size:12px}
+.subtabs button.on{background:var(--sel);color:var(--acc);font-weight:600}
+.scroll{max-height:460px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent;display:flex;flex-direction:column;gap:10px;padding-right:4px}
+body.pip .scroll{max-height:none}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.stat{background:var(--well);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.stat span{font-size:11px;color:var(--dim)}
+.stat b{font:500 12px var(--mono);overflow-wrap:anywhere}
+.warn{color:var(--acc)}.bad{color:var(--bad)}.good{color:var(--ok)}
+.log{max-height:220px;overflow-y:auto;scrollbar-width:thin;display:flex;flex-direction:column}
+.log div{font:11px/1.5 var(--mono);color:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere}
+.drow{display:flex;justify-content:space-between;gap:8px;font-size:12px;border-top:1px solid #1f252d;padding-top:6px}
+.drow span:first-child{color:var(--dim)}.drow span:last-child{font-family:var(--mono);text-align:right}
+.prow{display:flex;align-items:center;gap:4px}
+.prow .name{flex-grow:1;min-width:0;height:30px;text-align:left;padding:0 10px;border-radius:6px;font-size:12px;background:var(--panel);color:#cdd4de;border:1px solid var(--line2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow .name.on{background:var(--sel);color:#fff;border-color:var(--acc)}
+.prow input{flex-grow:1}
+.star{height:30px;padding:0 8px;border-radius:6px;font-size:11px;background:transparent;color:var(--dim);border:1px solid var(--line2);white-space:nowrap}
+.star.on{background:#33270f;color:var(--acc);border-color:var(--acc)}
+.tiny{height:30px;min-width:30px;display:flex;align-items:center;justify-content:center;border-radius:6px;border:1px solid var(--line2);background:var(--panel);font-size:12px;padding:0 6px}
+.tiny svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.chip{font-size:10px;font-weight:600;padding:3px 6px;border-radius:4px;background:#1f252d;color:#6b7480}
+.chip.on{background:var(--bad);color:#1a0705}
+.lvls{display:flex;gap:2px;padding:3px;border-radius:8px;background:var(--well)}
+.lvls button{width:32px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;border:0;background:transparent;color:var(--dim);padding:0}
+.lvls button.on{background:var(--sel);color:var(--acc)}
+.lvls svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.strip-head{font:12px var(--mono);flex-grow:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lockline{padding:8px 14px;background:#33270f;color:#f5c46b;font-size:12px}
+.compact{display:flex;align-items:center;gap:18px;padding:10px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.compact .lbl{font-size:11px;color:var(--dim);margin-right:4px}
+.step{min-width:32px;height:32px;padding:0 6px;border-radius:8px;border:1px solid var(--line2);background:var(--well);font:14px var(--mono)}
+.strip .body{border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start}
+.strip .body>.wide{grid-column:1/-1}
+.strip .scroll{max-height:none}
+.strip .stats{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#3a1714;color:#ffb4aa;border:1px solid #5c2a24;border-radius:8px;padding:8px 12px;font-size:12px;max-width:90vw;z-index:9}
+.toast.info{background:#1c2a3a;color:#cfe3ff;border-color:#2b4566}
+.hidden{display:none!important}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="toast" class="toast hidden" role="status"></div>
+<script>
+'use strict';
+(function () {
+// ---------------------------------------------------------------- state
+const K = {};            // every key the host reported (docs/control-protocol.md)
+let conn = 'offline';    // offline | host | external (from the control key)
+let hostName = '', hostVersion = '';
+let ws = null, wsOpen = false;
+const logLines = [];
+const hist = { temp: [], gps: [], level: [] }; // samples every 10 s, last 30 min
+const counters = { ov1: 0, ov2: 0, aaOn: 0, aaAll: 0, pps: null, lastPackets: null, lastAt: 0 };
+const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'status', goal: 'cancel' }, loadPrefs());
+ui.tab = null;           // set from the receiver on connect
+let lastRxTab = null, editing = null, renameText = '', newName = '', confirmDel = null, pad = null, sweep = null;
+
+function loadPrefs() { try { return JSON.parse(localStorage.getItem('rsr200-panel') || '{}'); } catch (e) { return {}; } }
+function savePrefs() { try { localStorage.setItem('rsr200-panel', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal })); } catch (e) {} }
+
+// ---------------------------------------------------------------- connection
+function wsUrl() {
+  const q = new URLSearchParams(location.search);
+  const host = q.get('host') || (location.protocol.startsWith('http') ? location.host : '127.0.0.1:' + (q.get('port') || 55590));
+  return 'ws://' + host + '/ws';
+}
+function connect() {
+  try { ws = new WebSocket(wsUrl()); } catch (e) { setTimeout(connect, 2000); return; }
+  ws.onopen = () => { wsOpen = true; };
+  ws.onmessage = (ev) => String(ev.data).split('\n').forEach((l) => l && onLine(l));
+  ws.onclose = () => {
+    const was = wsOpen; wsOpen = false; conn = 'offline'; hostName = '';
+    if (was) render();
+    setTimeout(connect, 2000);
+  };
+  ws.onerror = () => {};
+}
+function send(line) { if (ws && wsOpen) ws.send(line); }
+const pending = [];   // callbacks for ok / error, in order
+function command(line, done) { pending.push(done || null); send(line); }
+function set(pairs, done) {
+  if (conn !== 'external') { toast(hostTitle() + ' is in control: the panel only shows the values.'); return; }
+  const items = Object.entries(pairs);
+  if (items.length === 1) command('set ' + items[0][0] + '=' + items[0][1], done);
+  else command('set ' + items.map(([k, v]) => k + '=' + v).join(' '), done);
+}
+
+let renderTimer = 0, firstState = false;
+function onLine(line) {
+  if (line.startsWith('state ')) {
+    const eq = line.indexOf('=');
+    const key = line.slice(6, eq), val = line.slice(eq + 1);
+    const old = K[key];
+    K[key] = val;
+    if (key === 'control') conn = val === 'external' ? 'external' : 'host';
+    if (key === 'overload1' && val === 'true' && old !== 'true') counters.ov1++;
+    if (key === 'overload2' && val === 'true' && old !== 'true') counters.ov2++;
+    scheduleRender();
+  } else if (line.startsWith('RSR200 ')) {
+    const m = /host=(\S+)/.exec(line), v = /version=(\S+)/.exec(line);
+    hostName = m ? m[1] : ''; hostVersion = v ? v[1] : '';
+    for (const k in K) delete K[k];
+    logLines.length = 0; ui.tab = null; lastRxTab = null; firstState = true;
+    conn = 'host'; // until the host says who is in control
+  } else if (line.startsWith('log ')) {
+    const t = line.slice(4);
+    logLines.push(/^\d\d:\d\d/.test(t) ? t : clock() + '  ' + t);
+    if (logLines.length > 200) logLines.shift();
+    scheduleRender();
+  } else if (line === 'ok' || line.startsWith('error')) {
+    const cb = pending.shift();
+    if (line.startsWith('error')) toast(line.slice(6) || 'error');
+    if (cb) cb(line === 'ok', line.slice(6));
+    scheduleRender();
+  }
+}
+function scheduleRender() { if (!renderTimer) renderTimer = setTimeout(() => { renderTimer = 0; follow(); render(); }, 40); }
+function clock() { const d = new Date(); return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':'); }
+
+// The tab follows what the receiver does: on connect, after a profile, when the program switches.
+function rxTab() {
+  const d = K.dsp_mode;
+  if (d === 'separate') return 'hf2';
+  if (d === 'diversity' || d === 'serial_lower' || d === 'serial_upper') return 'both';
+  return K.input1 === 'vhf' ? 'vhf' : 'hf1';
+}
+function follow() {
+  if (!('dsp_mode' in K)) return;
+  const t = rxTab();
+  if (ui.tab === null || (t !== lastRxTab && ui.tab !== 'rx')) ui.tab = t;
+  lastRxTab = t;
+}
+
+// Trends and counters for Diagnostics, sampled while the panel is open.
+setInterval(() => {
+  if (conn === 'offline') return;
+  counters.aaAll++; if (K.auto_att_active === 'true') counters.aaOn++;
+  const p = Number(K.packets), now = Date.now();
+  if (counters.lastPackets !== null && p >= counters.lastPackets && now > counters.lastAt) counters.pps = (p - counters.lastPackets) * 1000 / (now - counters.lastAt);
+  counters.lastPackets = isFinite(p) ? p : null; counters.lastAt = now;
+}, 1000);
+setInterval(() => {
+  if (conn === 'offline') return;
+  const push = (a, v) => { if (v !== '' && v !== undefined && isFinite(Number(v))) { a.push(Number(v)); if (a.length > 180) a.shift(); } };
+  push(hist.temp, K.temperature); push(hist.gps, K.gps_correction); push(hist.level, K.level);
+}, 10000);
+
+// ---------------------------------------------------------------- helpers
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (v, d) => { const n = Number(v); return v === '' || v === undefined || !isFinite(n) ? d : n; };
+const has = (k) => k in K;
+const locked = () => conn !== 'external';
+function hostTitle() {
+  const n = hostName.toLowerCase();
+  return { onair: 'OnAir', sdrangel: 'SDRangel', cascade: 'FoxSDR', sdrpp: 'SDR++', rsr200_tcp: 'rsr200_tcp', soapysdrutil: 'SoapySDRUtil', 'welle-io': 'welle.io' }[n] || hostName || 'The program';
+}
+function mhz(hz, digits) {
+  const n = Number(hz); if (!hz || !isFinite(n)) return '–';
+  const s = (n / 1e6).toFixed(digits ?? 6), [a, b] = s.split('.');
+  return a + (b ? '.' + b.replace(/(\d{3})(?=\d)/g, '$1 ') : '') + ' MHz';
+}
+const msps = (hz) => { const n = Number(hz); return hz && isFinite(n) ? (n / 1e6).toFixed(n % 1000 ? 5 : 3).replace(/0+$/, '').replace(/\.$/, '') + ' MS/s' : '–'; };
+const group = (v) => { const n = Number(v); return v === '' || v === undefined || !isFinite(n) ? '–' : Math.round(n).toLocaleString('en').replace(/,/g, ' '); };
+const bal = () => { const m = num(K.div_magnitude, 1); return m <= 0.1 ? -20 : Math.max(-20, Math.min(18, 20 * Math.log10(m))); };
+const icon = (path) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + path + '</svg>';
+const I = {
+  strip: icon('<rect x="3" y="8" width="18" height="8" rx="2"/>'),
+  window: icon('<rect x="6" y="3" width="12" height="18" rx="2"/>'),
+  pin: icon('<path d="M12 17v5"/><path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z"/>'),
+  up: icon('<path d="M6 15l6-6 6 6"/>'), down: icon('<path d="M6 9l6 6 6-6"/>'),
+  edit: icon('<path d="M4 20h4L19 9l-4-4L4 16z"/>'), del: icon('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'),
+};
+let toastTimer = 0;
+function toast(text, info) {
+  const t = document.getElementById('toast') || (pipWin && pipWin.document.getElementById('toast'));
+  const el = (pipWin && pipWin.document.getElementById('toast')) || t;
+  el.textContent = text; el.className = 'toast' + (info ? ' info' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add('hidden'), 4500);
+}
+
+// ---------------------------------------------------------------- texts
+const COMBOS = {
+  parallel: ['Parallel', 'Par', 'Parallel: one antenna, both ADCs', 'Both ADCs sample the same input (HF1, or VHF) and the results are added. The noise of the two ADCs partly cancels, about 2 dB better signal-to-noise. HF2 is not used.', 'Best everyday choice with one antenna. This is what the HF1 and VHF tabs use.'],
+  serial_lower: ['Serial low', 'SerL', 'Serial lower: one antenna, ADCs take turns', 'The two ADCs sample the same input one after the other (interleaved), so together they sample twice as fast. That damps signals folding in from the neighbouring Nyquist zone below, the mirror images.', 'Use when you listen just above a multiple of half the ADC clock (60 MHz at 120 MHz), or on VHF, and see mirror signals.'],
+  serial_upper: ['Serial up', 'SerU', 'Serial upper: one antenna, ADCs take turns', 'Like Serial lower, but it damps the neighbouring Nyquist zone above instead.', 'Use when you listen just below a multiple of half the ADC clock and see mirror signals.'],
+  diversity: ['Diversity', 'Div', 'Diversity: two antennas', 'HF1 and HF2 each go to their own ADC. HF2 is shifted in phase and level and then added to HF1, so an interferer that reaches both antennas can be cancelled, or a wanted signal added up.', 'Use with two antennas a few metres or more apart, for local noise (power line, switching supplies).'],
+  separate: ['CH2 alone', 'Sep', 'CH2 alone: HF2 only', 'Only channel 2, the HF2 input, goes to the program. HF1 is idle.', 'The same as the HF2 tab.'],
+};
+const TABS = [['vhf', 'VHF', '66–250'], ['hf1', 'HF1', '0–66'], ['hf2', 'HF2', '0–66'], ['both', 'HF1+2', 'Combine'], ['rx', 'Receiver', 'Info']];
+const TABNAME = { vhf: 'VHF', hf1: 'HF1', hf2: 'HF2', both: 'HF1+2', rx: 'Receiver' };
+const SUPPLY = { off: 'no supply', '12v': '+12 V', rla4: 'RLA4' };
+
+function statusTitle() { return { external: 'Panel in control', host: hostTitle() + ' is in control', offline: 'Not connected' }[conn]; }
+function statusText() {
+  if (conn === 'external') return 'Changes reach the receiver at once.';
+  if (conn === 'host') return 'Read-only. In ' + hostTitle() + "'s RSR200 settings set Control to External panel.";
+  return 'Start a stream with the RSR200 driver (OnAir, SDRangel, FoxSDR ...) or start rsr200_tcp. The panel connects by itself.';
+}
+const ch = (tab) => (tab === 'hf2' ? '2' : '1');
+function useSummary() {
+  const t = rxTab();
+  if (t === 'both') {
+    if (K.dsp_mode === 'diversity') return 'Diversity · ' + num(K.div_phase, 0).toFixed(1) + '° · HF2 ' + fmtBal(bal()) + ' dB' + (K.level ? ' · ' + num(K.level, 0).toFixed(1) + ' dBFS' : '');
+    return COMBOS[K.dsp_mode][0] + ' · ' + (K.input1 === 'vhf' ? 'VHF' : 'HF1');
+  }
+  const c = ch(t), a = K['ant' + c] || 'off';
+  return TABNAME[t] + ' · ' + (a === 'rla4' ? 'RLA4 ' + num(K['rla4_dir' + c], 0).toFixed(0) + '°' : SUPPLY[a] || a) + ' · ATT ' + signed(K['gain' + c]) + ' dB';
+}
+const signed = (v) => { const n = num(v, 0); return (n > 0 ? '+' : '') + n.toFixed(0); };
+const fmtBal = (b) => (b > 0 ? '+' : '') + b.toFixed(1);
+function summary() {
+  if (conn === 'offline') return 'Not connected';
+  const p = K.profile ? K.profile + (K.profile_dirty === 'true' ? '*' : '') + ' · ' : '';
+  return (conn === 'host' ? hostTitle() + ' in control · ' : '') + p + useSummary() + ' · ' + mhz(K.frequency, 3);
+}
+function linkLabel() {
+  if (conn === 'offline') return 'waiting for ' + wsUrl().replace('ws://', '').replace('/ws', '');
+  const sn = K.serial ? 'S/N ' + K.serial : '';
+  const fw = K.firmware ? 'fw ' + K.firmware : '';
+  const link = K.link === 'lan' ? 'LAN ' + (K.address || '') : 'USB';
+  return [sn, fw, link, hostTitle()].filter(Boolean).join(' · ');
+}
+
+// ---------------------------------------------------------------- render parts
+function profileBar(cls) {
+  if (!has('profiles')) return '';
+  const names = K.profiles ? K.profiles.split('|') : [];
+  const cur = K.profile || '';
+  const dirty = K.profile_dirty === 'true';
+  return '<div class="' + cls + '"><label for="prof" class="dim" style="font-size:11px">Profile</label>'
+    + '<select id="prof" data-change="profile" ' + (locked() ? 'disabled' : '') + '>'
+    + (cur ? '' : '<option value="" selected>(none)</option>')
+    + names.map((n) => '<option value="' + esc(n) + '"' + (n.toLowerCase() === cur.toLowerCase() ? ' selected' : '') + '>' + esc(n) + '</option>').join('')
+    + '</select>' + (dirty ? '<span class="changed">changed</span>' : '')
+    + '<button class="btn primary" data-act="saveActive" ' + (locked() || (cur && !dirty) ? 'disabled' : '') + ' title="' + (cur ? 'Save the current settings into ' + esc(cur) : 'Save the current settings as a new profile') + '">' + (cur ? 'Save' : 'Save as…') + '</button></div>';
+}
+
+function tabsRow() {
+  const live = conn !== 'offline' && has('dsp_mode') ? rxTab() : '';
+  return '<div class="tabs" role="tablist">' + TABS.map(([t, l, s]) => '<button role="tab" class="tab' + (ui.tab === t ? ' on' : '') + '" aria-selected="' + (ui.tab === t) + '" data-act="tab" data-v="' + t + '"'
+    + (t !== 'rx' && t !== 'both' ? ' title="Switch the receiver to ' + l + '"' : '') + '><b>' + l + '</b><small>' + s + '</small>' + (live === t ? '<span class="live" title="The receiver uses this now"></span>' : '') + '</button>').join('') + '</div>';
+}
+
+function dirPicker(c) {
+  const dir = num(K['rla4_dir' + c], 0);
+  const ang = (d) => (180 - d) * Math.PI / 180;
+  let h = '<div class="col"><div class="between"><span class="cap">RLA4 direction</span><span class="big-val">' + dir.toFixed(0) + '°</span></div><div class="dirpick">'
+    + '<svg width="300" height="164" viewBox="0 0 300 164" aria-hidden="true"><path d="M 26 150 A 124 124 0 0 1 274 150" fill="none" stroke="#262c35" stroke-width="2"/>'
+    + '<line x1="150" y1="150" x2="' + (150 + 92 * Math.cos(ang(dir))).toFixed(1) + '" y2="' + (150 - 92 * Math.sin(ang(dir))).toFixed(1) + '" stroke="#f2a93b" stroke-width="3" stroke-linecap="round"/><circle cx="150" cy="150" r="6" fill="#f2a93b"/></svg>';
+  for (let d = 0; d <= 180; d += 15)
+    h += '<button class="ctl' + (Math.round(dir) === d ? ' on' : '') + '" aria-label="' + d + ' degrees" data-act="set" data-k="rla4_dir' + c + '" data-v="' + d + '" style="left:' + (150 + 124 * Math.cos(ang(d)) - 14).toFixed(1) + 'px;top:' + (150 - 124 * Math.sin(ang(d)) - 14).toFixed(1) + 'px">' + d + '</button>';
+  return h + '</div></div>';
+}
+
+function singleTab(t) {
+  const c = ch(t), a = K['ant' + c] || 'off', att = num(K['gain' + c], 0);
+  const active = rxTab() === t || (t !== 'hf2' && rxTab() === 'both' && K.dsp_mode !== 'diversity' && (K.input1 === 'vhf') === (t === 'vhf'));
+  let h = '';
+  if (!active && conn !== 'offline') h += '<div class="card"><span class="note">The receiver is on ' + TABNAME[rxTab()] + (rxTab() === 'both' ? ' (' + COMBOS[K.dsp_mode][0] + ')' : '') + '. </span><button class="btn primary ctl" data-act="use" data-v="' + t + '">Switch to ' + TABNAME[t] + '</button></div>';
+  if (t !== 'hf2' && (K.dsp_mode === 'serial_lower' || K.dsp_mode === 'serial_upper')) h += '<span class="note">' + COMBOS[K.dsp_mode][0] + ' is on (HF1+2 tab).</span>';
+  h += '<div class="col"><span class="cap">' + TABNAME[t] + ' antenna supply' + (c === '1' ? ' (control unit 1)' : ' (control unit 2)') + '</span><div class="seg" style="grid-template-columns:repeat(3,1fr)">'
+    + [['off', 'Off'], ['12v', '+12 V'], ['rla4', 'RLA4']].map(([v, l]) => '<button class="ctl' + (a === v ? ' on' : '') + '" aria-pressed="' + (a === v) + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
+  const parts = [h];
+  h = '';
+  if (a === 'rla4') parts.push(dirPicker(c));
+  if (t === 'vhf') h += '<label class="card check ctl" style="flex-direction:row;font-size:13px">VHF preamp, about +24 dB<input type="checkbox" data-check="vhf_preamp" ' + (K.vhf_preamp === 'true' ? 'checked' : '') + '></label>';
+  h += '<div class="col"><div class="between"><label for="att' + c + '" class="cap">Attenuator</label><span class="mono" style="font-size:14px" id="attv' + c + '">' + signed(att) + ' dB</span></div>'
+    + '<input id="att' + c + '" class="ctl" type="range" min="-28" max="7" step="1" value="' + att + '" data-range="gain' + c + '" data-label="attv' + c + '"></div>';
+  parts.push(h);
+  return parts;
+}
+
+function padPos() {
+  const ph = pad ? pad.phase : num(K.div_phase, 0), b = pad ? pad.bal : bal();
+  const r = ph * Math.PI / 180, d = (b + 20) / 38 * 124;
+  return { ph, b, x: 130 + d * Math.sin(r), y: 130 - d * Math.cos(r) };
+}
+
+function bothTab() {
+  const mode = K.dsp_mode || 'parallel', cc = COMBOS[mode] || COMBOS.parallel;
+  const h = '<span class="cap">How the two ADCs work together</span><div class="combos">'
+    + Object.keys(COMBOS).map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" aria-pressed="' + (mode === m) + '" data-act="combo" data-v="' + m + '" style="height:34px">' + COMBOS[m][0] + '</button>').join('') + '</div>'
+    + '<div class="card combo-text"><b>' + cc[2] + '</b><span>' + cc[3] + '</span><i>' + cc[4] + '</i></div>';
+  if (mode !== 'diversity') return [h];
+  const dv = diversity();
+  // window: one column in this order; strip: three columns (modes | meter and buttons | pad)
+  return ui.view === 'strip' ? [h, dv[0] + dv[2], dv[1]] : [h + dv[0], dv[1], dv[2]];
+}
+
+function meterHtml() {
+  const lv = K.level === '' || K.level === undefined ? null : num(K.level, null);
+  const cancel = ui.goal === 'cancel';
+  const w = lv === null ? 0 : Math.max(0, Math.min(100, (lv + 90) / 90 * 100));
+  return '<div class="col"><div class="between"><span style="font-size:12px;color:var(--soft)">' + (cancel ? 'Interference level (lower is better)' : 'Signal level (higher is better)') + '</span><span class="mono" style="font-size:16px" id="lvl">' + (lv === null ? 'no stream' : lv.toFixed(1) + ' dBFS') + '</span></div>'
+    + '<div class="meter"><div id="meterbar" style="width:' + w.toFixed(1) + '%"></div></div></div>';
+}
+
+function diversity() {
+  const p = padPos();
+  const lvOk = K.level !== '' && K.level !== undefined;
+  return ['<div class="seg" style="grid-template-columns:1fr 1fr">' + [['cancel', 'Cancel interference'], ['boost', 'Boost weak signal']].map(([g, l]) => '<button class="' + (ui.goal === g ? 'on' : '') + '" data-act="goal" data-v="' + g + '">' + l + '</button>').join('') + '</div>'
+    + meterHtml(),
+    '<div class="pad ctl" id="pad" data-pad="1" title="Drag: angle = phase of HF2, distance from the centre = HF2 level against HF1">'
+    + '<svg width="240" height="240" viewBox="0 0 260 260" aria-hidden="true"><circle cx="130" cy="130" r="124" fill="#0f1216" stroke="#262c35" stroke-width="2"/><circle cx="130" cy="130" r="65.3" fill="none" stroke="#3a424e" stroke-dasharray="4 4"/>'
+    + '<line x1="130" y1="6" x2="130" y2="254" stroke="#1f252d"/><line x1="6" y1="130" x2="254" y2="130" stroke="#1f252d"/>'
+    + '<line id="padline" x1="130" y1="130" x2="' + p.x.toFixed(1) + '" y2="' + p.y.toFixed(1) + '" stroke="#f2a93b" stroke-width="2"/><circle id="padknob" cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="13" fill="#e6e9ee" stroke="#15191f" stroke-width="3"/></svg>'
+    + '<span style="left:104px;top:100px">HF2 weak</span><span style="left:126px;top:8px">0°</span><span style="left:120px;top:218px">180°</span><span style="left:8px;top:112px">−90°</span><span style="left:204px;top:112px">+90°</span><span style="left:150px;top:58px">same level</span></div>',
+    '<div class="grid2"><div class="card" style="padding:8px;gap:6px"><span style="font-size:11px" class="dim">Phase <span class="mono" style="color:var(--text)" id="phv">' + p.ph.toFixed(1) + '°</span></span><div class="grid4">'
+    + [[-1, '−1'], [-0.1, '−.1'], [0.1, '+.1'], [1, '+1']].map(([d, l]) => '<button class="small ctl" data-act="phase" data-v="' + d + '" aria-label="Phase ' + l + ' degree">' + l + '</button>').join('') + '</div></div>'
+    + '<div class="card" style="padding:8px;gap:6px"><span style="font-size:11px" class="dim">HF2 vs HF1 <span class="mono" style="color:var(--text)" id="balv">' + fmtBal(p.b) + ' dB</span></span><div class="grid2" style="gap:3px">'
+    + '<button class="small ctl" data-act="bal" data-v="-0.5" aria-label="HF2 weaker">−0.5</button><button class="small ctl" data-act="bal" data-v="0.5" aria-label="HF2 stronger">+0.5</button></div></div></div>'
+    + '<div class="grid2"><button class="btn big primary ctl" data-act="find" ' + (!lvOk && !sweep ? 'disabled title="Needs a running stream: the level comes from the samples"' : '') + '>' + (sweep ? 'Stop (' + sweep.step + ')' : ui.goal === 'cancel' ? 'Find null' : 'Find peak') + '</button>'
+    + '<button class="btn big ctl" data-act="resetMix">Reset</button></div>'
+    + '<div class="grid2"><div class="col"><label class="cap" for="att1d">HF1 ATT <span class="mono" id="attd1">' + signed(K.gain1) + ' dB</span></label><input id="att1d" class="ctl" type="range" min="-28" max="7" value="' + num(K.gain1, 0) + '" data-range="gain1" data-label="attd1"></div>'
+    + '<div class="col"><label class="cap" for="att2d">HF2 ATT <span class="mono" id="attd2">' + signed(K.gain2) + ' dB</span></label><input id="att2d" class="ctl" type="range" min="-28" max="7" value="' + num(K.gain2, 0) + '" data-range="gain2" data-label="attd2"></div></div>'];
+}
+
+function stats() {
+  const tcp = has('listen');
+  const gps = K.gps_locked === 'true' ? 'locked, ' + num(K.gps_correction, 0).toFixed(1) + ' Hz' : 'no fix (−4096 Hz = no signal)';
+  const ov = [K.overload1 === 'true' ? 'CH1' : '', K.overload2 === 'true' ? 'CH2' : ''].filter(Boolean).join(' + ');
+  const aa = K.auto_att === '0' || !K.auto_att ? 'off' : (K.auto_att_active === 'true' ? 'on, ACTIVE' : 'on, idle') + ' (−' + num(K.auto_att, 0) * 6 + ' dB)';
+  const temp = K.temperature === '' ? (K.auto_att_active === 'true' ? '– (auto ATT active)' : '–') : num(K.temperature, 0) + ' °C';
+  const list = [
+    ['Temperature', temp, ''], ['GPS', gps, K.gps_locked === 'true' ? 'good' : 'warn'],
+    ['ADC clock', num(K.adc_clock, 0).toFixed(1) + ' MHz', ''], ['Sample rate', msps(K.rate_actual || K.sample_rate), ''],
+    ['Tuned (from ' + hostTitle() + ')', mhz(K.frequency), ''], ['Overload', ov || 'none', ov ? 'bad' : ''],
+    ['Auto ATT', aa, K.auto_att_active === 'true' ? 'warn' : ''], ['Packets / lost', group(K.packets) + ' / ' + group(K.packets_lost), num(K.packets_lost, 0) > 0 ? 'warn' : ''],
+    ['Program', hostTitle() + (tcp ? ', ' + K.listen : ' (SoapySDR)'), ''],
+  ];
+  if (has('clients')) list.push(['Clients', K.clients === '0' || !K.client ? 'none' : K.clients + ' · ' + K.client, '']);
+  if (has('rate_requested')) list.push(['Rate asked / runs', (K.rate_requested ? msps(K.rate_requested) : '–') + ' / ' + msps(K.rate_actual), '']);
+  list.push(['Path', [K.link === 'lan' ? 'LAN' : 'USB', K.decimation ? 'ADC/' + K.decimation : '', K.bits && K.bits !== 'auto' ? K.bits + ' bit' : 'auto bits', K.channels ? K.channels + ' ch' : ''].filter(Boolean).join(' · '), '']);
+  if (has('resampling')) list.push(['Resampling', K.resampling === 'true' ? 'on, to the asked rate' : 'off', '']);
+  if (has('digital_gain_db')) list.push(['Digital gain', num(K.digital_gain_db, 0).toFixed(1) + ' dB' + (K.digital_gain === 'auto' ? ' (auto)' : ''), '']);
+  list.push(['Driver', (K.driver_version || hostVersion) + ' · fw ' + (K.firmware || '–'), '']);
+  return list;
+}
+
+function rxStatus() {
+  return '<div class="stats">' + stats().map(([l, v, c]) => '<div class="stat"><span>' + esc(l) + '</span><b class="' + c + '">' + esc(v) + '</b></div>').join('') + '</div>'
+    + '<div class="card"><span class="cap">Activity</span><div class="log" id="log">' + (logLines.length ? logLines.slice(-100).map((t) => '<div>' + esc(t) + '</div>').join('') : '<div>nothing yet</div>') + '</div></div>';
+}
+
+function chk(key, label) { return '<label class="check ctl">' + label + '<input type="checkbox" data-check="' + key + '" ' + (K[key] === 'true' ? 'checked' : '') + '></label>'; }
+function rxSettings() {
+  const tcp = has('listen');
+  let h = '<div class="card"><span class="cap">Clock</span>'
+    + '<div class="row ctl"><label for="clk" style="font-size:12px;flex-grow:1">ADC clock</label><input id="clk" type="text" value="' + esc(num(K.adc_clock, 0).toFixed(1)) + '" style="width:80px" data-enter="clockSet" ' + (tcp ? 'disabled title="rsr200_tcp sets the clock from the client\'s sample rate"' : '') + '><span class="dim" style="font-size:12px">MHz</span><button class="small" data-act="clockSet" ' + (tcp ? 'disabled' : '') + '>Set</button></div>'
+    + (tcp ? '' : chk('auto_clock', 'Exact sample rates (moves the clock)'))
+    + chk('gps_control', 'Correct the clock from GPS') + '</div>'
+    + '<div class="card"><span class="cap">Auto attenuator and data</span>'
+    + '<div class="row ctl"><label for="aatt" style="font-size:12px;flex-grow:1">Auto ATT threshold</label><select id="aatt" data-change="auto_att">'
+    + [['0', 'Off'], ['1', '−6 dB'], ['2', '−12 dB'], ['3', '−18 dB'], ['4', '−24 dB'], ['5', '−30 dB']].map(([v, l]) => '<option value="' + v + '"' + (K.auto_att === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>'
+    + '<div class="row ctl"><label for="ahold" style="font-size:12px;flex-grow:1">Auto ATT hold time</label><input id="ahold" type="text" value="' + esc(K.auto_att_hold || '') + '" style="width:90px" data-enter="holdSet"><span class="dim" style="font-size:12px">µs</span><button class="small" data-act="holdSet">Set</button></div>'
+    + '<span class="note">When the auto attenuator is on, all data is 12 dB lower.</span>'
+    + (tcp ? '' : '<div class="row ctl"><label for="bits" style="font-size:12px;flex-grow:1">Sample width</label><select id="bits" data-change="bits">' + [['auto', 'Auto'], ['16', '16 bit'], ['24', '24 bit']].map(([v, l]) => '<option value="' + v + '"' + (K.bits === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>')
+    + chk('iq_swap', 'Swap I and Q (mirrors the spectrum)') + '</div>';
+  if (tcp) {
+    h += '<div class="card"><span class="cap">rsr200_tcp</span>' + chk('auto_input', 'Pick HF1 / VHF by the client\'s frequency (66 MHz)')
+      + '<div class="row ctl"><label for="dgain" style="font-size:12px;flex-grow:1">Digital gain (8-bit output)</label><input id="dgain" type="text" value="' + esc(K.digital_gain || '') + '" style="width:80px" data-enter="dgainSet"><span class="dim" style="font-size:12px">dB</span><button class="small" data-act="dgainSet">Set</button><button class="small" data-act="set" data-k="digital_gain" data-v="auto">Auto</button></div></div>';
+  }
+  h += '<div class="card"><span class="cap">Connection</span><div class="drow" style="border:0;padding:0"><span>Link</span><span>' + (K.link === 'lan' ? 'LAN ' + esc(K.address) : 'USB 3') + '</span></div>'
+    + '<span class="note">USB or LAN is chosen when ' + esc(hostTitle()) + ' opens the receiver (device arguments or rsr200.conf).</span></div>';
+  return h;
+}
+
+function rxProfiles() {
+  if (!has('profiles')) return '<div class="card"><span class="cap">Profiles</span><span class="note">' + esc(hostTitle()) + ' runs without a settings file (config=none), so there are no profiles.</span></div>';
+  const names = K.profiles ? K.profiles.split('|') : [];
+  const cur = (K.profile || '').toLowerCase(), start = (K.profile_startup || '').toLowerCase();
+  let h = '<div class="card"><span class="cap">Profiles (saved in rsr200.conf)</span>';
+  if (!names.length) h += '<span class="note">No profiles yet. Set the receiver up, give it a name below and save it.</span>';
+  names.forEach((n, i) => {
+    h += '<div class="prow">';
+    if (editing === n) {
+      h += '<input type="text" id="ren" aria-label="New profile name" value="' + esc(renameText) + '" data-enter="renameOk" data-i="' + i + '"><button class="tiny ctl" data-act="renameOk" data-i="' + i + '">OK</button><button class="tiny" data-act="renameCancel">✕</button>';
+    } else {
+      const isStart = n.toLowerCase() === start;
+      h += '<button class="name ctl' + (n.toLowerCase() === cur ? ' on' : '') + '" data-act="applyProfile" data-i="' + i + '" title="Load ' + esc(n) + '">' + esc(n) + (n.toLowerCase() === cur && K.profile_dirty === 'true' ? ' *' : '') + '</button>'
+        + '<button class="star ctl' + (isStart ? ' on' : '') + '" aria-pressed="' + isStart + '" data-act="startProfile" data-i="' + i + '" title="' + esc(hostTitle()) + ' loads this profile when it opens the receiver">' + (isStart ? '★' : '☆') + ' Start</button>'
+        + '<button class="tiny ctl" aria-label="Rename ' + esc(n) + '" data-act="rename" data-i="' + i + '">' + I.edit + '</button>'
+        + '<button class="tiny ctl' + (confirmDel === n ? ' danger' : '') + '" aria-label="Delete ' + esc(n) + '" data-act="delProfile" data-i="' + i + '" style="' + (confirmDel === n ? 'color:#ff8a7a;border-color:#5c2a24' : '') + '">' + (confirmDel === n ? 'Delete?' : I.del) + '</button>';
+    }
+    h += '</div>';
+  });
+  h += '<div class="row"><input type="text" id="newp" aria-label="Name for a new profile" placeholder="New profile name" value="' + esc(newName) + '" style="flex-grow:1" data-enter="saveNew" class="ctl"><button class="btn ctl" data-act="saveNew">Save current</button></div>'
+    + '<span class="note">A profile keeps antenna, supply, direction, ATT, combining and diversity settings (not the ADC clock, which follows the sample rate). ★ Start marks the profile ' + esc(hostTitle()) + ' loads when it opens the receiver.</span></div>';
+  return h;
+}
+
+function spark(a, color, label) {
+  if (a.length < 2) return '<div class="col" style="gap:2px"><span style="font-size:11px" class="dim">' + label + '</span><span class="note">collecting (every 10 s)</span></div>';
+  const lo = Math.min(...a), hi = Math.max(...a), r = hi - lo || 1;
+  const pts = a.map((v, i) => (i * 160 / (a.length - 1)).toFixed(1) + ',' + (32 - (v - lo) / r * 28).toFixed(1)).join(' ');
+  return '<div class="col" style="gap:2px"><span style="font-size:11px" class="dim">' + label + ' <span class="mono">' + lo.toFixed(1) + ' … ' + hi.toFixed(1) + '</span></span><svg width="160" height="36" viewBox="0 0 160 36" role="img" aria-label="' + label + ' from ' + lo.toFixed(1) + ' to ' + hi.toFixed(1) + '"><polyline points="' + pts + '" fill="none" stroke="' + color + '" stroke-width="2"/></svg></div>';
+}
+function rxDiag() {
+  const lv = K.level === '' || K.level === undefined ? null : num(K.level, 0);
+  const pps = counters.pps;
+  const rows = [
+    ['GPS', K.gps_locked === 'true' ? 'locked · correction ' + num(K.gps_correction, 0).toFixed(1) + ' Hz (' + (K.gps_control === 'true' ? 'regulating, 0.5 Hz steps' : 'measuring only, 0.1 Hz steps') + ')' : 'no valid value (receiver reports −4096 Hz): no GPS antenna or no fix, the clock runs free', K.gps_locked === 'true' ? '' : 'warn'],
+    ['ADC overload seen (since the panel opened)', 'CH1 ' + counters.ov1 + '× · CH2 ' + counters.ov2 + '×', counters.ov1 + counters.ov2 ? 'warn' : ''],
+    ['Auto ATT active', K.auto_att === '0' ? 'off' : counters.aaAll ? (100 * counters.aaOn / counters.aaAll).toFixed(1) + ' % of the time' : '–', ''],
+    ['Level of the delivered I/Q', lv === null ? 'no stream' : lv.toFixed(1) + ' dBFS (average)', ''],
+    ['Headroom to full scale', lv === null ? '–' : (-lv).toFixed(0) + ' dB (average power)', lv !== null && lv > -12 ? 'bad' : ''],
+    ['Data rate', pps === null ? '–' : (pps * 4096 / 1e6).toFixed(1) + ' MB/s · ' + Math.round(pps) + ' packets/s', ''],
+    ['Packets received / lost / dropped', group(K.packets) + ' / ' + group(K.packets_lost) + ' / ' + group(K.packets_dropped), num(K.packets_lost, 0) + num(K.packets_dropped, 0) > 0 ? 'warn' : ''],
+    ['Path', 'ADC ' + num(K.adc_clock, 0).toFixed(1) + ' MHz / ' + (K.decimation || '–') + ' = ' + msps(K.sample_rate) + ' · ' + (K.channels || '–') + ' ch', ''],
+    ['Attenuator delivered channel', signed(K.att) + ' dB', ''],
+  ];
+  return '<div class="card"><span class="cap">Diagnostics (not in the ExtIO panel)</span><div class="grid2">'
+    + spark(hist.temp, '#f2a93b', 'Temperature °C') + spark(hist.gps, '#5aa9ff', 'Clock correction Hz') + '</div>'
+    + spark(hist.level, '#3ddc84', 'Level dBFS')
+    + rows.map(([l, v, c]) => '<div class="drow"><span>' + esc(l) + '</span><span class="' + c + '">' + esc(v) + '</span></div>').join('')
+    + '<button class="btn ctl" data-act="set" data-k="packets_reset" data-v="1">Reset packet counters</button>'
+    + '<span class="note">The receiver reports only temperature, GPS correction, overload bits, auto ATT state and packet counters; trends and counts here are collected by the panel while it is open.</span></div>';
+}
+
+function receiverTab() {
+  const subs = [['status', 'Status'], ['settings', 'Settings'], ['profiles', 'Profiles'], ['diag', 'Diagnostics']];
+  const body = { status: rxStatus, settings: rxSettings, profiles: rxProfiles, diag: rxDiag }[ui.sub]();
+  return '<div class="subtabs wide" role="tablist">' + subs.map(([v, l]) => '<button role="tab" class="' + (ui.sub === v ? 'on' : '') + '" aria-selected="' + (ui.sub === v) + '" data-act="sub" data-v="' + v + '">' + l + '</button>').join('') + '</div>'
+    + '<div class="scroll wide" id="scroll">' + body + '</div>';
+}
+
+function tabBody() {
+  if (ui.tab === 'rx') return receiverTab();
+  const parts = ui.tab === 'both' ? bothTab() : singleTab(ui.tab || 'hf1');
+  if (ui.view === 'strip') return parts.map((x) => '<div class="col" style="gap:12px">' + x + '</div>').join('');
+  return '<div class="col" style="gap:14px">' + parts.join('<div style="height:0"></div>') + '</div>';
+}
+
+function headButtons(stripMode) {
+  return '<button class="icon" data-act="view" aria-label="' + (stripMode ? 'Switch to window layout' : 'Switch to strip layout') + '" title="' + (stripMode ? 'Window layout' : 'Strip layout') + '">' + (stripMode ? I.window : I.strip) + '</button>'
+    + '<button class="icon' + (pipWin ? ' on' : '') + '" data-act="pin" aria-pressed="' + !!pipWin + '" aria-label="Stay on top" title="' + (pipSupported() ? 'Stay on top (own small window)' : 'Stay on top needs Chrome or Edge 116+, or the launcher') + '">' + I.pin + '</button>';
+}
+
+function windowView() {
+  let h = '<div class="app window ' + conn + '"><div class="head"><span class="dot ' + conn + '"></span><div class="title"><b>RSR200</b><span class="sub">' + esc(linkLabel()) + '</span></div>'
+    + headButtons(false)
+    + '<button class="icon" data-act="expand" aria-label="' + (ui.expanded ? 'Collapse to one line' : 'Expand') + '">' + (ui.expanded ? I.up : I.down) + '</button></div>';
+  if (!ui.expanded) return h + '<div class="summary">' + esc(summary()) + '</div></div>';
+  h += '<div class="banner ' + conn + '"><b>' + esc(statusTitle()) + '</b><span>' + esc(statusText()) + '</span></div>'
+    + profileBar('pbar')
+    + '<fieldset class="body" ' + (locked() ? 'disabled' : '') + '>' + tabsRow() + tabBody() + '</fieldset></div>';
+  return h;
+}
+
+function compactRow() {
+  const t = ui.tab || 'hf1';
+  let h = '<div class="compact"><div class="row" style="gap:4px">' + TABS.map(([v, l]) => '<button class="pill' + (ui.tab === v ? ' on' : '') + '" style="height:34px" data-act="tab" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
+  if (t === 'vhf' || t === 'hf1' || t === 'hf2') {
+    const c = ch(t), a = K['ant' + c] || 'off';
+    h += '<div class="row" style="gap:2px"><span class="lbl">Supply</span>' + [['off', 'Off'], ['12v', '+12 V'], ['rla4', 'RLA4']].map(([v, l]) => '<button class="pill ctl' + (a === v ? ' on' : '') + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
+    if (a === 'rla4') { const d = num(K['rla4_dir' + c], 0); h += '<div class="row"><span class="lbl">Direction</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.max(0, d - 15) + '" aria-label="Turn 15 degrees left">‹</button><span class="mono" style="font-size:15px;color:var(--acc);width:44px;text-align:center">' + d.toFixed(0) + '°</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.min(180, d + 15) + '" aria-label="Turn 15 degrees right">›</button></div>'; }
+    if (t === 'vhf') h += '<label class="row ctl" style="font-size:12px"><input type="checkbox" data-check="vhf_preamp" ' + (K.vhf_preamp === 'true' ? 'checked' : '') + '>Preamp +24 dB</label>';
+    const g = num(K['gain' + c], 0);
+    h += '<div class="row"><span class="lbl">ATT</span><button class="step ctl" data-act="set" data-k="gain' + c + '" data-v="' + Math.max(-28, g - 1) + '" aria-label="Attenuator minus 1 dB">−</button><span class="mono" style="width:52px;text-align:center">' + signed(g) + ' dB</span><button class="step ctl" data-act="set" data-k="gain' + c + '" data-v="' + Math.min(7, g + 1) + '" aria-label="Attenuator plus 1 dB">+</button></div>';
+    if (rxTab() !== t && conn !== 'offline') h += '<button class="btn primary ctl" data-act="use" data-v="' + t + '">Switch to ' + TABNAME[t] + '</button>';
+  } else if (t === 'both') {
+    const mode = K.dsp_mode || 'parallel';
+    h += '<div class="row" style="gap:2px">' + Object.keys(COMBOS).map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" data-act="combo" data-v="' + m + '" title="' + COMBOS[m][2] + '">' + COMBOS[m][1] + '</button>').join('') + '</div>';
+    if (mode === 'diversity') {
+      const lv = K.level === '' || K.level === undefined ? null : num(K.level, 0);
+      h += '<div class="row"><span class="lbl">Phase</span><button class="step ctl" data-act="phase" data-v="-1">−</button><span class="mono" style="width:60px;text-align:center">' + num(K.div_phase, 0).toFixed(1) + '°</span><button class="step ctl" data-act="phase" data-v="1">+</button></div>'
+        + '<div class="row"><span class="lbl">HF2</span><button class="step ctl" data-act="bal" data-v="-0.5">−</button><span class="mono" style="width:64px;text-align:center">' + fmtBal(bal()) + ' dB</span><button class="step ctl" data-act="bal" data-v="0.5">+</button></div>'
+        + '<span class="mono">' + (lv === null ? 'no stream' : lv.toFixed(1) + ' dBFS') + '</span>'
+        + '<button class="btn primary ctl" data-act="find" ' + (lv === null && !sweep ? 'disabled' : '') + '>' + (sweep ? 'Stop' : ui.goal === 'cancel' ? 'Find null' : 'Find peak') + '</button>';
+    } else h += '<span class="note">' + COMBOS[mode][2] + '</span>';
+  } else {
+    h += stats().slice(0, 8).map(([l, v, c]) => '<span class="row" style="gap:4px"><span class="lbl">' + esc(l.replace(/ \(.*\)/, '')) + '</span><b class="mono ' + c + '" style="font-size:12px;font-weight:500">' + esc(v) + '</b></span>').join('');
+  }
+  return h + '</div>';
+}
+
+function stripView() {
+  const ov = (n) => '<span class="chip' + (K['overload' + n] === 'true' ? ' on' : '') + '" title="ADC overload channel ' + n + '">OV' + n + '</span>';
+  let h = '<div class="app strip ' + conn + '"><div class="head"><span class="dot ' + conn + '"></span><b>RSR200</b><span class="sub" style="max-width:260px">' + esc(linkLabel()) + '</span>'
+    + '<span class="strip-head">' + esc(ui.level === 0 ? summary() : statusTitle()) + '</span>' + ov(1) + ov(2)
+    + profileBar('row')
+    + '<div class="lvls" role="group" aria-label="Strip size">' + [[0, 'One line', 'M5 12h14'], [1, 'Compact', 'M5 9h14M5 15h14'], [2, 'Full', 'M5 6h14M5 12h14M5 18h14']].map(([n, a, d]) => '<button class="' + (ui.level === n ? 'on' : '') + '" data-act="level" data-v="' + n + '" aria-label="' + a + '" aria-pressed="' + (ui.level === n) + '" title="' + a + '">' + icon('<path d="' + d + '"/>') + '</button>').join('') + '</div>'
+    + headButtons(true) + '</div>';
+  if (ui.level === 0) return h + '</div>';
+  if (conn !== 'external') h += '<div class="lockline">' + esc(statusText()) + '</div>';
+  h += '<fieldset ' + (locked() ? 'disabled' : '') + '>' + compactRow();
+  if (ui.level === 2) h += '<div class="body">' + tabBody() + '</div>';
+  return h + '</fieldset></div>';
+}
+
+// ---------------------------------------------------------------- render
+let pipWin = null;
+function doc() { return pipWin ? pipWin.document : document; }
+function render() {
+  const d = doc(), root = d.getElementById('root');
+  if (!root) return;
+  if (pad && pad.dragging) return; // keep the pad under the pointer; render after the drag
+  const a = d.activeElement;
+  const focusId = a && a.id && (a.tagName === 'INPUT' || a.tagName === 'SELECT') ? a.id : null;
+  if (focusId && a.tagName === 'INPUT' && a.type === 'text') return; // do not overwrite what is being typed
+  if (focusId && a.tagName === 'INPUT' && a.type === 'range' && a.dataset.busy) return;
+  const sc = d.getElementById('scroll'), scrollTop = sc ? sc.scrollTop : 0;
+  const lg = d.getElementById('log'), logEnd = !lg || lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 4;
+  root.innerHTML = ui.view === 'strip' ? stripView() : windowView();
+  const sc2 = d.getElementById('scroll'); if (sc2) sc2.scrollTop = scrollTop;
+  const lg2 = d.getElementById('log'); if (lg2 && logEnd) lg2.scrollTop = lg2.scrollHeight;
+  if (focusId) { const f = d.getElementById(focusId); if (f) f.focus(); }
+  d.title = 'RSR200 · ' + statusTitle();
+}
+
+// ---------------------------------------------------------------- actions
+function useTab(t) {
+  const fromDiv = K.dsp_mode === 'diversity';
+  if (t === 'hf2') set({ antenna: 'HF2' });
+  else if (fromDiv) set({ dsp_mode: 'parallel', input2: 'ch1', antenna: t === 'vhf' ? 'VHF' : 'HF1' });
+  else set({ antenna: t === 'vhf' ? 'VHF' : 'HF1' });
+}
+function setCombo(m) {
+  if (m === 'separate') set({ antenna: 'HF2' });
+  else if (m === 'diversity') set({ input2: 'hf2', dsp_mode: 'diversity' });
+  else set({ input2: 'ch1', dsp_mode: m });
+}
+function profileName(i) { return (K.profiles || '').split('|')[i]; }
+function checkName(n) {
+  if (!n) return 'Give the profile a name.';
+  if (n.length > 40) return 'At most 40 characters.';
+  if (/[#;|\[\]=\n]/.test(n)) return 'A name cannot contain # ; | [ ] =';
+  return '';
+}
+function jumpAfterProfile() { setTimeout(() => { if (has('dsp_mode')) { ui.tab = rxTab(); lastRxTab = ui.tab; render(); } }, 300); }
+function loadProfile(n) { set({ profile: n }, (ok) => { if (ok) { jumpAfterProfile(); toast('Profile ' + n + ' loaded', true); } }); }
+
+const clampPhase = (p) => Math.round((((p + 180) % 360 + 360) % 360 - 180) * 100) / 100;
+function sendMix(ph, b) { set({ div_phase: clampPhase(ph).toFixed(2), div_magnitude: Math.pow(10, b / 20).toFixed(3) }); }
+
+function onClick(e) {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  doAct(el.dataset.act, el.dataset.v, Number(el.dataset.i), el);
+}
+function doAct(act, v, i, el) {
+  const d = doc();
+  const a = d.activeElement;
+  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet)$/.test(act)) a.blur();
+  switch (act) {
+    case 'tab':
+      ui.tab = v;
+      if ((v === 'vhf' || v === 'hf1' || v === 'hf2') && conn === 'external' && rxTab() !== v && !(v !== 'hf2' && (K.dsp_mode || '').startsWith('serial') && (K.input1 === 'vhf') === (v === 'vhf'))) useTab(v);
+      break;
+    case 'use': useTab(v); break;
+    case 'sub': ui.sub = v; editing = null; confirmDel = null; break;
+    case 'set': set({ [el.dataset.k]: v }); break;
+    case 'combo': setCombo(v); break;
+    case 'goal': ui.goal = v; break;
+    case 'phase': sendMix(num(K.div_phase, 0) + Number(v), bal()); break;
+    case 'bal': sendMix(num(K.div_phase, 0), Math.max(-20, Math.min(18, bal() + Number(v)))); break;
+    case 'resetMix': sendMix(0, 0); break;
+    case 'find': if (sweep) sweep.stop = true; else findNull(); break;
+    case 'view': ui.view = ui.view === 'window' ? 'strip' : 'window'; fitPip(); break;
+    case 'level': ui.level = Number(v); fitPip(); break;
+    case 'expand': ui.expanded = !ui.expanded; fitPip(); break;
+    case 'pin': togglePip(); break;
+    case 'saveActive':
+      if (K.profile) set({ profile_save: K.profile }, (ok) => ok && toast('Saved to ' + K.profile, true));
+      else { ui.tab = 'rx'; ui.sub = 'profiles'; if (ui.view === 'strip' && ui.level < 2) ui.level = 2; ui.expanded = true; setTimeout(() => { const f = doc().getElementById('newp'); if (f) f.focus(); }, 60); }
+      break;
+    case 'applyProfile': loadProfile(profileName(i)); break;
+    case 'startProfile': { const n = profileName(i); set({ profile_startup: (K.profile_startup || '').toLowerCase() === n.toLowerCase() ? '' : n }); break; }
+    case 'rename': editing = profileName(i); renameText = editing; setTimeout(() => { const f = doc().getElementById('ren'); if (f) { f.focus(); f.select(); } }, 60); break;
+    case 'renameCancel': editing = null; break;
+    case 'renameOk': {
+      const f = d.getElementById('ren'), n = (f ? f.value : renameText).trim(), old = editing;
+      const err = checkName(n); if (err) { toast(err); break; }
+      editing = null; if (n !== old) set({ profile_rename: old + '|' + n });
+      break;
+    }
+    case 'delProfile': {
+      const n = profileName(i);
+      if (confirmDel !== n) { confirmDel = n; setTimeout(() => { if (confirmDel === n) { confirmDel = null; render(); } }, 3000); break; }
+      confirmDel = null; set({ profile_delete: n });
+      break;
+    }
+    case 'saveNew': {
+      const f = d.getElementById('newp'), n = (f ? f.value : newName).trim();
+      const err = checkName(n); if (err) { toast(err); break; }
+      if (f) f.blur();
+      newName = ''; set({ profile_save: n }, (ok) => ok && toast('Saved as ' + n, true));
+      break;
+    }
+    case 'clockSet': {
+      const f = d.getElementById('clk'), x = Number(String(f && f.value).replace(',', '.'));
+      if (!(x >= 70 && x <= 200)) { toast('ADC clock: 70 to 200 MHz'); break; }
+      if (f) f.blur(); set({ adc_clock: x.toFixed(1) });
+      break;
+    }
+    case 'holdSet': {
+      const f = d.getElementById('ahold'), x = Math.round(Number(f && f.value));
+      if (!(x > 0)) { toast('Hold time in µs, e.g. 100000'); break; }
+      if (f) f.blur(); set({ auto_att_hold: String(x) });
+      break;
+    }
+    case 'dgainSet': {
+      const f = d.getElementById('dgain'), t = String(f && f.value).trim().replace(',', '.');
+      if (t !== 'auto' && !isFinite(Number(t))) { toast('Digital gain: dB or auto'); break; }
+      if (f) f.blur(); set({ digital_gain: t });
+      break;
+    }
+  }
+  render();
+}
+
+function onChange(e) {
+  const el = e.target;
+  if (el.dataset.check) { set({ [el.dataset.check]: el.checked ? 'true' : 'false' }); return; }
+  if (el.dataset.change === 'profile') { if (el.value) loadProfile(el.value); return; }
+  if (el.dataset.change) { set({ [el.dataset.change]: el.value }); return; }
+  if (el.dataset.range) { delete el.dataset.busy; set({ [el.dataset.range]: el.value }); }
+  if (el.id === 'newp') newName = el.value;
+  if (el.id === 'ren') renameText = el.value;
+}
+function onInput(e) {
+  const el = e.target;
+  if (el.dataset.range) { el.dataset.busy = '1'; const l = doc().getElementById(el.dataset.label); if (l) l.textContent = signed(el.value) + ' dB'; }
+  if (el.id === 'newp') newName = el.value;
+  if (el.id === 'ren') renameText = el.value;
+}
+function onKey(e) {
+  const el = e.target;
+  if (e.key === 'Enter' && el.dataset && el.dataset.enter) { e.preventDefault(); doAct(el.dataset.enter, '', Number(el.dataset.i), el); }
+  if (e.key === 'Escape' && editing) { editing = null; render(); }
+}
+
+// Diversity pad: angle = phase of HF2, distance = HF2 level against HF1 (-20 .. +18 dB).
+let padSendAt = 0, padSendTimer = 0;
+function padFromEvent(e) {
+  const r = pad.rect, k = 260 / r.width;
+  const dx = (e.clientX - r.left) * k - 130, dy = (e.clientY - r.top) * k - 130;
+  const dist = Math.min(124, Math.hypot(dx, dy));
+  pad.phase = Math.round(Math.atan2(dx, -dy) * 18000 / Math.PI) / 100;
+  pad.bal = Math.round((-20 + 38 * dist / 124) * 10) / 10;
+  const p = padPos(), d = doc();
+  const set2 = (id, a) => { const n = d.getElementById(id); if (n) for (const [k2, v2] of Object.entries(a)) n.setAttribute(k2, v2); };
+  set2('padknob', { cx: p.x.toFixed(1), cy: p.y.toFixed(1) }); set2('padline', { x2: p.x.toFixed(1), y2: p.y.toFixed(1) });
+  const ph = d.getElementById('phv'), bl = d.getElementById('balv');
+  if (ph) ph.textContent = p.ph.toFixed(1) + '°'; if (bl) bl.textContent = fmtBal(p.b) + ' dB';
+  const now = Date.now();
+  clearTimeout(padSendTimer);
+  if (now - padSendAt > 120) { padSendAt = now; sendMix(pad.phase, pad.bal); }
+  else padSendTimer = setTimeout(() => { padSendAt = Date.now(); if (pad) sendMix(pad.phase, pad.bal); }, 130);
+}
+function onPointerDown(e) {
+  const el = e.target.closest('[data-pad]');
+  if (!el || locked()) return;
+  pad = { dragging: true, rect: el.getBoundingClientRect(), phase: 0, bal: 0 };
+  el.setPointerCapture && el.setPointerCapture(e.pointerId);
+  padFromEvent(e);
+  e.preventDefault();
+}
+function onPointerMove(e) { if (pad && pad.dragging) padFromEvent(e); }
+function onPointerUp() {
+  if (!pad) return;
+  const p = pad; clearTimeout(padSendTimer); sendMix(p.phase, p.bal);
+  setTimeout(() => { if (pad === p) { pad = null; render(); } }, 400);
+  pad.dragging = false;
+}
+
+// Find null / peak: steps through the phase, then the level, reading the
+// receiver's level (dBFS) after each step. Needs a running stream.
+function measure() {
+  return new Promise((resolve) => {
+    const t0 = Date.now(); let lastSeen = K.level;
+    const wait = () => {
+      if (sweep && sweep.stop) return resolve(null);
+      // the level averages ~64k samples; the panel gets it 4 times a second
+      if (Date.now() - t0 > 600) return resolve(num(K.level, null));
+      setTimeout(wait, 50);
+    };
+    setTimeout(wait, 50);
+  });
+}
+async function findNull() {
+  if (conn !== 'external') return;
+  const better = ui.goal === 'cancel' ? (a, b) => a < b : (a, b) => a > b;
+  sweep = { stop: false, step: '' }; render();
+  let bestPh = num(K.div_phase, 0), bestB = bal(), best = null;
+  const tryAt = async (ph, b) => {
+    sendMix(ph, b);
+    const l = await measure();
+    if (l === null) return false;
+    if (best === null || better(l, best)) { best = l; bestPh = clampPhase(ph); bestB = b; }
+    return true;
+  };
+  try {
+    for (let ph = -180; ph < 180; ph += 20) { sweep.step = 'phase ' + ph + '°'; render(); if (!(await tryAt(ph, bestB))) throw 0; }
+    const c = bestPh;
+    for (let ph = c - 16; ph <= c + 16; ph += 4) { sweep.step = 'phase ' + clampPhase(ph) + '°'; render(); if (!(await tryAt(ph, bestB))) throw 0; }
+    const cb = bestB;
+    for (let b = Math.max(-20, cb - 6); b <= Math.min(18, cb + 6); b += 1.5) { sweep.step = 'HF2 ' + fmtBal(b) + ' dB'; render(); if (!(await tryAt(bestPh, b))) throw 0; }
+    const c2 = bestPh;
+    for (let ph = c2 - 3; ph <= c2 + 3; ph += 1) { sweep.step = 'fine ' + clampPhase(ph) + '°'; render(); if (!(await tryAt(ph, bestB))) throw 0; }
+    toast((ui.goal === 'cancel' ? 'Null' : 'Peak') + ' at ' + bestPh.toFixed(1) + '°, HF2 ' + fmtBal(bestB) + ' dB: ' + best.toFixed(1) + ' dBFS', true);
+  } catch (x) { /* stopped */ }
+  sendMix(bestPh, bestB);
+  sweep = null; render();
+}
+
+// ---------------------------------------------------------------- stay on top
+// Chrome and Edge (116+) can keep a small window of the page above all other
+// windows (Document Picture-in-Picture). http://127.0.0.1 counts as secure.
+function pipSupported() { return 'documentPictureInPicture' in window; }
+function pipSize() {
+  if (ui.view === 'strip') return { width: 1100, height: ui.level === 0 ? 46 : ui.level === 1 ? 140 : 640 };
+  return { width: 400, height: ui.expanded ? 760 : 92 };
+}
+async function togglePip() {
+  if (pipWin) { pipWin.close(); return; }
+  if (!pipSupported()) {
+    toast('Stay on top needs Chrome or Edge 116 or newer (or start the panel with the launcher, rsr200-panel).');
+    return;
+  }
+  try {
+    const sz = pipSize();
+    const w = await window.documentPictureInPicture.requestWindow(sz);
+    for (const s of document.querySelectorAll('style')) w.document.head.appendChild(s.cloneNode(true));
+    w.document.title = document.title;
+    w.document.body.className = 'pip';
+    w.document.body.innerHTML = '<div id="root"></div><div id="toast" class="toast hidden" role="status"></div>';
+    bindEvents(w.document);
+    pipWin = w;
+    document.getElementById('root').innerHTML = '<div class="app window" style="padding:16px;gap:10px"><b>The panel is in its stay-on-top window.</b><button class="btn" data-act="pin">Bring it back here</button></div>';
+    w.addEventListener('pagehide', () => { pipWin = null; render(); });
+    render();
+  } catch (e) { toast('Could not open the stay-on-top window: ' + e.message); }
+}
+function fitPip() {
+  if (!pipWin) return;
+  const sz = pipSize();
+  try { pipWin.resizeTo(sz.width, sz.height + (pipWin.outerHeight - pipWin.innerHeight)); } catch (e) {}
+}
+
+function bindEvents(d) {
+  d.addEventListener('click', (e) => { if (e.target.closest('[data-act="pin"]') && d === document && pipWin) { pipWin.close(); return; } onClick(e); });
+  d.addEventListener('change', onChange);
+  d.addEventListener('input', onInput);
+  d.addEventListener('keydown', onKey);
+  d.addEventListener('focusout', () => setTimeout(scheduleRender, 0));
+  d.addEventListener('pointerdown', onPointerDown);
+  d.addEventListener('pointermove', onPointerMove);
+  d.addEventListener('pointerup', onPointerUp);
+  d.addEventListener('pointercancel', onPointerUp);
+}
+
+// Remember the layout between visits.
+const _render = render;
+render = function () { savePrefs(); _render(); };
+bindEvents(document);
+if (new URLSearchParams(location.search).get('view') === 'strip') ui.view = 'strip';
+render();
+connect();
+})();
+</script>
+</body>
+</html>

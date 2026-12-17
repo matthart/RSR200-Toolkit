@@ -30,6 +30,8 @@ SOAPY_SDR_MODULE_UTIL(
         src/ConfigFile.cpp
         src/ControlServer.cpp
 )
+include(cmake/RSR200Panel.cmake)
+rsr200_embed_panel(rsr200Support) # the control panel page, served by the control port
 if(WIN32)
     target_link_libraries(rsr200Support PRIVATE ws2_32) # control port
 else()
@@ -48,6 +50,7 @@ if(RSR200_BUILD_TESTS)
     enable_testing()
     add_executable(test_rsr200 tests/test_rsr200.cpp src/SoapyRSR200.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp src/ControlServer.cpp)
     target_include_directories(test_rsr200 PRIVATE src)
+    rsr200_embed_panel(test_rsr200)
     target_include_directories(test_rsr200 PRIVATE ${SoapySDR_INCLUDE_DIRS})
     target_link_libraries(test_rsr200 ${SoapySDR_LIBRARIES})
     find_package(Threads REQUIRED)
@@ -59,6 +62,7 @@ if(RSR200_BUILD_TESTS)
     # rsr200_tcp (tools/rsr200_tcp) against the simulated receiver
     add_executable(test_rsr200_tcp tests/test_rsr200_tcp.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp src/ControlServer.cpp)
     target_include_directories(test_rsr200_tcp PRIVATE src)
+    rsr200_embed_panel(test_rsr200_tcp)
     target_link_libraries(test_rsr200_tcp Threads::Threads ${CMAKE_DL_LIBS})
     if(WIN32)
         target_link_libraries(test_rsr200_tcp ws2_32)

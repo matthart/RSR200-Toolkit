@@ -23,6 +23,8 @@ add_executable(rsr200_tcp
     ${RSR200_SRC}/ControlServer.cpp
 )
 target_include_directories(rsr200_tcp PRIVATE "${RSR200_SRC}")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/RSR200Panel.cmake")
+rsr200_embed_panel(rsr200_tcp) # the control panel page, served by the control port
 find_package(Threads REQUIRED)
 target_link_libraries(rsr200_tcp Threads::Threads)
 if(WIN32)

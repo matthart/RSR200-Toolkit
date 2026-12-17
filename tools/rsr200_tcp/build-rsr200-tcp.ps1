@@ -37,6 +37,9 @@ if ($Install -ne "") {
     if (-not (Test-Path $Install)) { [void][System.IO.Directory]::CreateDirectory($Install) }
     Copy-Item $exe $Install -Force
     Write-Host "Copied to $Install"
+    # Opens the control panel in its own window (works with rsr200_tcp and with the driver in OnAir ...)
+    Copy-Item (Join-Path $here "..\..\panel\rsr200-panel.cmd") $Install -Force
+    Write-Host "Copied rsr200-panel.cmd to $Install"
     if ($FtdiDll -ne "") {
         if (-not (Test-Path $FtdiDll)) { throw "$FtdiDll not found" }
         $target = Join-Path $Install (Split-Path -Leaf $FtdiDll)

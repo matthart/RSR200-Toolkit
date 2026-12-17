@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ControlServer.hpp"
+#include "PanelPage.hpp"
 #include "Version.hpp"
 
 #include <algorithm>
@@ -186,100 +187,6 @@ std::string receiverControlSet(Receiver &rx, const std::string &key, const std::
 // ---------------------------------------------------------------------------
 
 namespace {
-
-const char *BUILTIN_PAGE = R"HTML(<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>RSR200 control</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-body{font:14px system-ui,sans-serif;margin:16px;max-width:560px;color:#222;background:#fafafa}
-h1{font-size:18px;margin:0 0 4px}#st{color:#666;margin-bottom:12px}
-fieldset{border:1px solid #ddd;border-radius:8px;margin:0 0 12px;padding:8px 12px}
-button{padding:6px 14px;margin:2px;border:1px solid #bbb;border-radius:6px;background:#fff;cursor:pointer}
-button.on{background:#2563eb;color:#fff;border-color:#2563eb}
-input[type=range]{width:100%}label{display:block;margin-top:6px}
-.off fieldset{opacity:.45;pointer-events:none}
-#prof input[type=text],#pname{padding:5px;border:1px solid #bbb;border-radius:6px;width:150px}select{padding:5px;min-width:150px}
-table{border-collapse:collapse;font:12px monospace}td{padding:1px 8px 1px 0}
-#info{font:13px system-ui,sans-serif}#info td:first-child{color:#666}
-#log{font:11px monospace;height:160px;overflow:auto;margin:0;white-space:pre-wrap}
-</style></head><body>
-<h1>RSR200 control</h1><div id="st">connecting...</div>
-<div id="ui">
-<fieldset><legend>Antenna</legend>
-<button data-k="antenna" data-v="HF1">HF1</button><button data-k="antenna" data-v="HF2">HF2</button><button data-k="antenna" data-v="VHF">VHF</button>
-<label>Antenna power / RLA4 (channel 1)</label>
-<button data-k="ant1" data-v="off">off</button><button data-k="ant1" data-v="12v">+12 V</button><button data-k="ant1" data-v="rla4">RLA4</button>
-<label>RLA4 direction 1: <span id="v_rla4_dir1"></span>&deg;</label><input type="range" min="0" max="180" step="1" data-k="rla4_dir1">
-</fieldset>
-<fieldset><legend>Diversity (HF1 + HF2)</legend>
-<button data-k="dsp_mode" data-v="parallel">off</button><button data-k="dsp_mode" data-v="diversity">on</button>
-<label>Mix level: <span id="v_div_magnitude"></span></label><input type="range" min="0" max="8" step="0.01" data-k="div_magnitude">
-<label>Phase: <span id="v_div_phase"></span>&deg;</label><input type="range" min="-180" max="180" step="1" data-k="div_phase">
-<label>Output level: <span id="v_level"></span> dBFS</label>
-</fieldset>
-</div>
-<fieldset id="prof"><legend>Profile</legend>
-<select id="plist"></select> <button id="pload">Load</button> <span id="pstate"></span><br>
-<input id="pname" placeholder="name" maxlength="40"> <button id="psave">Save</button> <button id="pren">Rename to</button> <button id="pdel">Delete</button><br>
-<label><input type="checkbox" id="pstart"> Load the selected profile when the program starts</label>
-</fieldset>
-<fieldset><legend>Status</legend><table id="info"></table></fieldset>
-<fieldset><legend>Log</legend><pre id="log"></pre></fieldset>
-<details><summary>All values</summary><table id="all"></table></details>
-<script>
-var s={},ws,ui=document.getElementById('ui'),logs=[];
-function esc(v){return String(v).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
-function mhz(v){return v?(v/1e6).toFixed(6).replace(/0+$/,'').replace(/\.$/,'')+' MHz':'-'}
-function msps(v){return v?(v/1e6).toFixed(6)+' MSps':'-'}
-var INFO=[['Program',function(){return s.client?s.client+' connected':'no client'+(s.listen?', waiting on '+s.listen:'')}],
- ['Frequency',function(){return mhz(+s.frequency)}],
- ['Sample rate',function(){return s.rate_requested?msps(+s.rate_requested)+(s.resampling=='true'?' (RSR200 '+msps(+s.sample_rate)+', resampled)':''):msps(+s.sample_rate)}],
- ['ADC clock',function(){return s.adc_clock?s.adc_clock+' MHz / '+(s.decimation||'?')+', '+(s.bits||'?')+' bit, '+(s.channels||'?')+' channel'+(s.channels=='2'?'s':''):'-'}],
- ['Packets',function(){return (s.packets||'0')+' received, '+(s.packets_lost||'0')+' lost, '+(s.packets_dropped||'0')+' dropped'}],
- ['Gain',function(){return s.client_gain?s.client_gain+' dB \u2192 ATT '+s.att+' dB':(s.att?'ATT '+s.att+' dB':'-')}],
- ['Digital gain',function(){return (s.digital_gain=='auto'?'auto, ':'')+(s.digital_gain_db||'-')+' dB'}],
- ['Input',function(){return (s.antenna||'-')+(s.auto_input=='true'?' (follows frequency)':'')+(s.vhf_preamp=='true'?', VHF preamp':'')}],
- ['Level',function(){return s.level?s.level+' dBFS':'-'}],
- ['Overload',function(){return s.overload=='true'?'YES':'no'}],
- ['Temperature',function(){return s.temperature?s.temperature+' \u00b0C':'-'}],
- ['GPS',function(){return s.gps_locked=='true'?'locked, correction '+s.gps_correction:'no GPS lock'}],
- ['RSR200',function(){return 'serial '+(s.serial||'?')+', firmware '+(s.firmware||'?')+', '+(s.link||'')+', driver '+(s.driver_version||'?')}]];
-function send(t){if(ws&&ws.readyState==1)ws.send(t)}
-document.querySelectorAll('button[data-k]').forEach(function(b){b.onclick=function(){send('set '+b.dataset.k+'='+b.dataset.v)}});
-document.querySelectorAll('input[data-k]').forEach(function(r){r.oninput=function(){send('set '+r.dataset.k+'='+r.value)}});
-var $=function(i){return document.getElementById(i)};
-$('pload').onclick=function(){if($('plist').value)send('set profile='+$('plist').value)};
-$('psave').onclick=function(){var n=$('pname').value.trim()||$('plist').value;if(n)send('set profile_save='+n)};
-$('pren').onclick=function(){var n=$('pname').value.trim();if(n&&$('plist').value)send('set profile_rename='+$('plist').value+'|'+n)};
-$('pdel').onclick=function(){if($('plist').value&&confirm('Delete profile '+$('plist').value+'?'))send('set profile_delete='+$('plist').value)};
-$('pstart').onchange=function(){send('set profile_startup='+($('pstart').checked?$('plist').value:''))};
-$('plist').onchange=function(){$('pstart').checked=($('plist').value.toLowerCase()==(s.profile_startup||'').toLowerCase())};
-function show(){
- document.querySelectorAll('button[data-k]').forEach(function(b){b.className=s[b.dataset.k]==b.dataset.v?'on':''});
- document.querySelectorAll('input[data-k]').forEach(function(r){if(document.activeElement!==r&&s[r.dataset.k]!==undefined)r.value=s[r.dataset.k]});
- ['rla4_dir1','div_magnitude','div_phase','level'].forEach(function(k){var e=document.getElementById('v_'+k);if(e)e.textContent=s[k]||'-'});
- var ext=s.control=='external';ui.className=ext?'':'off';
- document.getElementById('st').textContent=(s.host||'?')+' \u00b7 RSR200 '+(s.serial||'')+' \u00b7 '+(s.link||'')+' \u00b7 '+(ext?'control: this panel':'control: '+(s.host||'host')+' (panel disabled)');
- var pl=$('plist'),names=s.profiles?s.profiles.split('|'):[],cur=pl.value;
- if(pl.dataset.n!==s.profiles){pl.innerHTML='';names.forEach(function(n){var o=document.createElement('option');o.textContent=n;pl.appendChild(o)});pl.dataset.n=s.profiles;pl.value=s.profile&&names.indexOf(s.profile)>=0?s.profile:(names.indexOf(cur)>=0?cur:(names[0]||''))}
- $('prof').style.display=s.profiles===undefined?'none':'';
- $('pstate').textContent=s.profile?'active: '+s.profile+(s.profile_dirty=='true'?' (changed)':''):'no profile active';
- if(document.activeElement!==$('pstart'))$('pstart').checked=!!pl.value&&pl.value.toLowerCase()==(s.profile_startup||'').toLowerCase();
- var t='';INFO.forEach(function(r){t+='<tr><td>'+r[0]+'</td><td>'+esc(r[1]())+'</td></tr>'});document.getElementById('info').innerHTML=t;
- var h='';Object.keys(s).sort().forEach(function(k){h+='<tr><td>'+esc(k)+'</td><td>'+esc(s[k])+'</td></tr>'});document.getElementById('all').innerHTML=h;
-}
-function connect(){
- ws=new WebSocket('ws://'+location.host+'/ws');
- ws.onmessage=function(e){e.data.split('\n').forEach(function(l){
-  var m=/^RSR200 \d+ (.*)$/.exec(l);if(m){m[1].split(' ').forEach(function(p){var i=p.indexOf('=');if(i>0)s[p.slice(0,i)]=p.slice(i+1)})}
-  if(l.indexOf('state ')==0){var p=l.slice(6),i=p.indexOf('=');s[p.slice(0,i)]=p.slice(i+1)}
-  if(l.indexOf('log ')==0){logs.push(l.slice(4));if(logs.length>200)logs.shift();var g=document.getElementById('log'),end=g.scrollTop+g.clientHeight>=g.scrollHeight-4;g.textContent=logs.join('\n');if(end)g.scrollTop=g.scrollHeight}
-  if(l.indexOf('error ')==0)document.getElementById('st').textContent=l;});show()};
- ws.onopen=function(){logs=[]};ws.onclose=function(){document.getElementById('st').textContent='not connected, retrying...';ui.className='off';setTimeout(connect,2000)};
-}
-connect();
-</script></body></html>
-)HTML";
 
 bool waitReadable(sock_t s, int ms)
 {
@@ -943,7 +850,7 @@ void ControlServer::serveHttp(std::shared_ptr<Client> c, const std::string &requ
         }
     }
     if (path == "/index.html") {
-        reply("200 OK", "text/html; charset=utf-8", BUILTIN_PAGE);
+        reply("200 OK", "text/html; charset=utf-8", std::string(PANEL_PAGE, PANEL_PAGE_SIZE));
         return;
     }
     reply("404 Not Found", "text/plain", "not found\n");

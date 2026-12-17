@@ -7,7 +7,7 @@ it. Two programs offer it, with the same protocol, so a tool works with both:
 | Host | When | `host=` |
 |---|---|---|
 | `rsr200_tcp` (rtl_tcp server, Windows and Linux) | always on, unless `control_port=off` | `rsr200_tcp` |
-| the SoapySDR driver inside OnAir, SDRangel, FoxSDR... | when the driver enables it | the program, e.g. `onair` |
+| the SoapySDR driver inside OnAir, SDRangel, FoxSDR... | while the receiver is open, unless `control_port=off` | the program, e.g. `onair` |
 
 Only one program can hold the RSR200 at a time, so both listen on the same
 default address: **TCP 127.0.0.1:55590**. `control_port=<port>` and
@@ -23,7 +23,8 @@ The code is `src/ControlServer.hpp/.cpp`, without SoapySDR, for both hosts.
   then it sends its greeting.
 * **HTTP on the same port**, for browsers and WebView windows:
   * `GET /` serves the panel page: `index.html` and its files from the folder
-    given by `panel_dir=<folder>`, or a small built-in page without it.
+    given by `panel_dir=<folder>`, or without it the panel built into the
+    program (`panel/index.html`, embedded at build time).
   * `GET /ws` upgrades to a WebSocket (RFC 6455). Each text frame from the
     server holds one line, without `\n`. A frame from the client may hold one
     line or several separated by `\n`.
@@ -72,7 +73,8 @@ spaces (`set profile=Evening DX`), the value is the rest of the line; a
 ### Who is in control
 
 `state control=external` means tools may `set`. `state control=host` means the
-host program is in charge (OnAir's "Control" setting is "OnAir"): every `set`
+host program is in charge (the driver's "Control" setting is "This
+program", key `control=host`; "External panel" is `control=external`): every `set`
 is refused with `error control=host`, and a panel should grey out its controls
 but keep showing the values. `control` itself is read-only for clients; only
 the host program switches it. `rsr200_tcp` is always `external`: it has no

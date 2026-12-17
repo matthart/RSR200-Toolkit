@@ -1,0 +1,25 @@
+@echo off
+rem Opens the RSR200 control panel in its own small window (Edge or Chrome in
+rem app mode). The pin button in the panel keeps it on top of other windows.
+rem Optional argument: the control port, default 55590.
+rem   rsr200-panel.cmd [port]
+setlocal
+set PORT=%~1
+if "%PORT%"=="" set PORT=55590
+set URL=http://127.0.0.1:%PORT%/
+set ARGS=--app=%URL% --window-size=420,820
+
+for %%B in (
+  "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
+  "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
+  "%ProgramFiles%\Google\Chrome\Application\chrome.exe"
+  "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
+  "%LocalAppData%\Google\Chrome\Application\chrome.exe"
+) do (
+  if exist %%B (
+    start "" %%B %ARGS%
+    exit /b 0
+  )
+)
+rem No Edge or Chrome found: the default browser (stay on top needs Edge or Chrome)
+start "" %URL%

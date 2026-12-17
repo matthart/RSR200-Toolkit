@@ -80,6 +80,7 @@ Settings (in OnAir: **Radio settings**, in this order):
 
 | Key | Shown as | Values | |
 |---|---|---|---|
+| `control` | Control | host / external | Who sets antenna, supply, direction, ATT and diversity: this program (default) or the [control panel](#control-panel). With `external` the program's own values for them are ignored |
 | `input1` | CH1 input | hf1 / vhf | Input of channel 1 |
 | `vhf_preamp` | CH1 VHF preamp | true / false | The 24 dB VHF preamplifier |
 | `ant1` | CH1 antenna | off / 12v / rla4 | Control unit 1, on HF1 or VHF (whichever channel 1 uses): off, plain +12 V, or RLA4 (+12 V with direction data) |
@@ -123,6 +124,42 @@ Set `input2=hf2` and `dsp_mode=diversity`. The RSR200 then adds channel 2
 
 The best phase can change after a restart of the RSR200 or a change of the ADC
 clock (manual 6.4).
+
+## Control panel
+
+A small window next to OnAir (or SDRangel, FoxSDR, welle.io with `rsr200_tcp`)
+for what the programs' settings lists make clumsy: antenna and supply, RLA4
+direction, ATT, the five ways the two ADCs work together, and diversity mixing
+with a live level meter and "Find null". A Receiver tab shows temperature,
+GPS, clock, sample rate, packets and the program's log, has the other settings,
+the profiles of `rsr200.conf` and diagnostics. Two layouts: a window (collapses
+to one line) and a strip across the screen in three sizes.
+
+The driver and `rsr200_tcp` both serve it, the same page, from memory:
+
+1. Start the stream in the program as usual. The driver opens its control port
+   (127.0.0.1:55590) with the receiver.
+2. Open the panel: `rsr200-panel.cmd` (Windows, opens Edge or Chrome as a small
+   app window), `panel/rsr200-panel.sh` (Linux), or http://127.0.0.1:55590/ in
+   a browser.
+3. In the program's RSR200 settings set **Control** to **External panel**.
+   Until then the panel shows the values but its buttons are greyed out, and
+   its banner says who is in control. `rsr200_tcp` has no controls of its own,
+   so there the panel is always in control.
+
+The pin button keeps the panel on top of all other windows (Chrome or Edge 116
+or newer; Firefox shows the panel, but cannot pin it). The panel reconnects by
+itself when the program restarts the stream.
+
+Device arguments or settings file keys: `control=external` (start with the
+panel in control), `control_port=<port>` (default 55590, `off` = no control
+port), `control_address=<address>` (default 127.0.0.1; `0.0.0.0` lets other
+computers in, without a password), `panel_dir=<folder>` (serve the panel from
+files instead, for trying changes). Only one program can hold the port: a
+second receiver or program runs without it and says so in its log.
+
+The panel's source is `panel/index.html` (one file, no external files); the
+protocol, for scripts and other tools, is in `docs/control-protocol.md`.
 
 Not done yet: LAN (TCP/UDP), both channels as two streams at once, control data
 for RFA2 and RAP1/RAP2 (only off, +12 V and RLA4 are offered), firmware update.

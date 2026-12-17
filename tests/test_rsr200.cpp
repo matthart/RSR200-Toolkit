@@ -284,6 +284,26 @@ static void testControlPort()
     CHECK(threw);
     TEST_CLOSE(s);
 
+    // The panel page is built in
+    test_socket h = controlConnect(port);
+    CHECK(h != test_socket(-1));
+    if (h != test_socket(-1)) {
+        const std::string req = "GET / HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) + "\r\n\r\n";
+        ::send(h, req.data(), int(req.size()), 0);
+        std::string page;
+        char buf[4096];
+        auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (page.find("</html>") == std::string::npos && std::chrono::steady_clock::now() < end) {
+            int n = int(::recv(h, buf, sizeof(buf), 0));
+            if (n <= 0) break;
+            page.append(buf, size_t(n));
+        }
+        CHECK(page.compare(0, 15, "HTTP/1.1 200 OK") == 0);
+        CHECK(page.find("<title>RSR200 control panel</title>") != std::string::npos);
+        CHECK(page.find("</html>") != std::string::npos);
+        TEST_CLOSE(h);
+    }
+
     // A second receiver cannot get the same port: it runs without one
     auto f2 = std::unique_ptr<FakeRSR200>(new FakeRSR200());
     SoapySDR::setLogLevel(SOAPY_SDR_ERROR);
