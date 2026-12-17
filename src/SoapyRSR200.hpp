@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "ConfigFile.hpp"
 #include "Receiver.hpp"
 
 #include <SoapySDR/Device.hpp>
@@ -17,10 +18,16 @@
 #include <string>
 #include <vector>
 
+namespace rsr200 {
+class ControlServer;
+}
+
 class SoapyRSR200 : public SoapySDR::Device {
 public:
     // Takes over an open transport (USB, or a simulated device in the tests).
-    SoapyRSR200(std::unique_ptr<rsr200::Transport> transport, const SoapySDR::Kwargs &args);
+    // 'cfg' is the settings file the arguments came from (for profiles on the control port).
+    SoapyRSR200(std::unique_ptr<rsr200::Transport> transport, const SoapySDR::Kwargs &args,
+                const rsr200::ConfigFile *cfg = nullptr);
     ~SoapyRSR200() override;
 
     // Identification
@@ -87,7 +94,18 @@ public:
     void writeSetting(const std::string &key, const std::string &value) override;
     std::string readSetting(const std::string &key) const override;
 
+    // The control port this device opened, or 0 (off, or the port was taken).
+    int controlPort() const;
+
 private:
+    // External panel in charge: the program's writes to these are ignored.
+    bool panelOwns(const std::string &key) const;
+    void startControl(const SoapySDR::Kwargs &args, const rsr200::ConfigFile *cfg);
+    void receiverLog(rsr200::LogLevel level, const std::string &msg);
+
+    std::atomic<bool> _external{false};                      // setting "control" = external
+    std::atomic<rsr200::ControlServer *> _logTarget{nullptr}; // gets the receiver's log lines
     rsr200::Receiver _rx;
     rsr200::Format _format = rsr200::Format::CF32;
+    std::unique_ptr<rsr200::ControlServer> _control; // after _rx: stops before the receiver goes
 };

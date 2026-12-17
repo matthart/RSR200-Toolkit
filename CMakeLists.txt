@@ -28,8 +28,11 @@ SOAPY_SDR_MODULE_UTIL(
         src/UsbTransport.cpp
         src/FTD3XXLoader.cpp
         src/ConfigFile.cpp
+        src/ControlServer.cpp
 )
-if(NOT WIN32)
+if(WIN32)
+    target_link_libraries(rsr200Support PRIVATE ws2_32) # control port
+else()
     target_link_libraries(rsr200Support PRIVATE ${CMAKE_DL_LIBS}) # dlopen of libftd3xx.so
 endif()
 # File name of the module, so that each program's build says what it is for
@@ -43,12 +46,15 @@ endif()
 option(RSR200_BUILD_TESTS "Build the tests against a simulated RSR200" OFF)
 if(RSR200_BUILD_TESTS)
     enable_testing()
-    add_executable(test_rsr200 tests/test_rsr200.cpp src/SoapyRSR200.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp)
+    add_executable(test_rsr200 tests/test_rsr200.cpp src/SoapyRSR200.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp src/ControlServer.cpp)
     target_include_directories(test_rsr200 PRIVATE src)
     target_include_directories(test_rsr200 PRIVATE ${SoapySDR_INCLUDE_DIRS})
     target_link_libraries(test_rsr200 ${SoapySDR_LIBRARIES})
     find_package(Threads REQUIRED)
     target_link_libraries(test_rsr200 Threads::Threads ${CMAKE_DL_LIBS})
+    if(WIN32)
+        target_link_libraries(test_rsr200 ws2_32)
+    endif()
     add_test(NAME rsr200 COMMAND test_rsr200)
     # rsr200_tcp (tools/rsr200_tcp) against the simulated receiver
     add_executable(test_rsr200_tcp tests/test_rsr200_tcp.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp src/ControlServer.cpp)
