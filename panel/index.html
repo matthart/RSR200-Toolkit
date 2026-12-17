@@ -12,12 +12,12 @@
   SPDX-License-Identifier: GPL-3.0-or-later
 -->
 <style>
-:root{--bg:#0b0d10;--panel:#15191f;--head:#11151a;--well:#0f1216;--line:#262c35;--line2:#333b46;--text:#e6e9ee;--dim:#9aa4b2;--soft:#b9c1cc;--acc:#f2a93b;--acc-ink:#1a1305;--ok:#3ddc84;--bad:#ff6b5b;--blue:#5aa9ff;--sel:#2b323c;
+:root{color-scheme:dark;--bg:#0b0d10;--panel:#15191f;--head:#11151a;--well:#0f1216;--line:#262c35;--line2:#333b46;--text:#e6e9ee;--dim:#9aa4b2;--soft:#b9c1cc;--acc:#f2a93b;--acc-ink:#1a1305;--ok:#3ddc84;--bad:#ff6b5b;--blue:#5aa9ff;--sel:#2b323c;
   --mono:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;--sans:Inter,"Segoe UI",system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--text);font:13px/1.35 var(--sans)}
 body{padding:10px}
-body.pip{padding:0}
+body.fit{padding:0;overflow:auto}
 button{font:inherit;color:inherit;cursor:pointer}
 button:disabled,input:disabled,select:disabled{cursor:not-allowed}
 fieldset{border:0;margin:0;padding:0;min-width:0}
@@ -29,9 +29,9 @@ input[type=text],select{font:13px var(--mono);color:var(--text);background:var(-
 .cap{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 .dim{color:var(--dim)}
 .app{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
-body.pip .app{border:0;border-radius:0;min-height:100vh}
+body.fit .app{border:0;border-radius:0}
 .app.window{width:400px;max-width:100%}
-body.pip .app.window{width:100%}
+body.fit .app.window{width:100%}
 .app.strip{width:100%;min-width:720px}
 .head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--head)}
 .strip .head{padding:0 8px 0 14px;min-height:44px;gap:12px;border-bottom:0}
@@ -47,7 +47,7 @@ body.pip .app.window{width:100%}
 .banner{display:flex;flex-direction:column;gap:2px;padding:10px 12px;background:#1c2027}
 .banner.external{background:#123224}.banner.host{background:#33270f}
 .banner b{font-size:13px}.banner span{font-size:12px;color:var(--soft)}
-.pbar{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.pbar{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line);background:var(--head)}
 .pbar select{flex-grow:1}
 .changed{font-size:11px;color:var(--acc)}
 .btn{height:30px;padding:0 10px;border-radius:6px;font-size:12px;border:1px solid var(--line2);background:var(--panel)}
@@ -92,7 +92,7 @@ fieldset:disabled .pad{cursor:not-allowed}
 .subtabs button{height:30px;padding:0;border-radius:6px;border:0;background:transparent;color:var(--soft);font-size:12px}
 .subtabs button.on{background:var(--sel);color:var(--acc);font-weight:600}
 .scroll{max-height:460px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent;display:flex;flex-direction:column;gap:10px;padding-right:4px}
-body.pip .scroll{max-height:none}
+
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .stat{background:var(--well);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
 .stat span{font-size:11px;color:var(--dim)}
@@ -145,12 +145,12 @@ let ws = null, wsOpen = false;
 const logLines = [];
 const hist = { temp: [], gps: [], level: [] }; // samples every 10 s, last 30 min
 const counters = { ov1: 0, ov2: 0, aaOn: 0, aaAll: 0, pps: null, lastPackets: null, lastAt: 0 };
-const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'status', goal: 'cancel' }, loadPrefs());
+const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'status', goal: 'cancel', onTop: false, stripWidth: 1100 }, loadPrefs());
 ui.tab = null;           // set from the receiver on connect
 let lastRxTab = null, editing = null, renameText = '', newName = '', confirmDel = null, pad = null, sweep = null;
 
 function loadPrefs() { try { return JSON.parse(localStorage.getItem('rsr200-panel') || '{}'); } catch (e) { return {}; } }
-function savePrefs() { try { localStorage.setItem('rsr200-panel', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal })); } catch (e) {} }
+function savePrefs() { try { localStorage.setItem('rsr200-panel', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal, onTop: ui.onTop, stripWidth: ui.stripWidth })); } catch (e) {} }
 
 // ---------------------------------------------------------------- connection
 function wsUrl() {
@@ -527,7 +527,7 @@ function tabBody() {
 
 function headButtons(stripMode) {
   return '<button class="icon" data-act="view" aria-label="' + (stripMode ? 'Switch to window layout' : 'Switch to strip layout') + '" title="' + (stripMode ? 'Window layout' : 'Strip layout') + '">' + (stripMode ? I.window : I.strip) + '</button>'
-    + '<button class="icon' + (pipWin ? ' on' : '') + '" data-act="pin" aria-pressed="' + !!pipWin + '" aria-label="Stay on top" title="' + (pipSupported() ? 'Stay on top (own small window)' : 'Stay on top needs Chrome or Edge 116+, or the launcher') + '">' + I.pin + '</button>';
+    + '<button class="icon' + (pinned() ? ' on' : '') + '" data-act="pin" aria-pressed="' + pinned() + '" aria-label="Stay on top" title="' + (NATIVE || pipSupported() ? 'Stay on top of other windows' : 'Stay on top needs the RSR200 panel app, or Chrome or Edge 116+') + '">' + I.pin + '</button>';
 }
 
 function windowView() {
@@ -536,8 +536,8 @@ function windowView() {
     + '<button class="icon" data-act="expand" aria-label="' + (ui.expanded ? 'Collapse to one line' : 'Expand') + '">' + (ui.expanded ? I.up : I.down) + '</button></div>';
   if (!ui.expanded) return h + '<div class="summary">' + esc(summary()) + '</div></div>';
   h += '<div class="banner ' + conn + '"><b>' + esc(statusTitle()) + '</b><span>' + esc(statusText()) + '</span></div>'
-    + profileBar('pbar')
-    + '<fieldset class="body" ' + (locked() ? 'disabled' : '') + '>' + tabsRow() + tabBody() + '</fieldset></div>';
+    + '<fieldset class="body" ' + (locked() ? 'disabled' : '') + '>' + tabsRow() + tabBody() + '</fieldset>'
+    + profileBar('pbar') + '</div>';
   return h;
 }
 
@@ -600,6 +600,7 @@ function render() {
   const lg2 = d.getElementById('log'); if (lg2 && logEnd) lg2.scrollTop = lg2.scrollHeight;
   if (focusId) { const f = d.getElementById(focusId); if (f) f.focus(); }
   d.title = 'RSR200 · ' + statusTitle();
+  requestAnimationFrame(fitWindow);
 }
 
 // ---------------------------------------------------------------- actions
@@ -798,15 +799,38 @@ async function findNull() {
   sweep = null; render();
 }
 
+// ---------------------------------------------------------------- native window
+// In the RSR200 panel app (tools/rsr200_panel) the page can size its window and
+// keep it on top; in an Edge/Chrome app window or the pin window it resizes
+// itself. Either way the window follows the content, like a native panel.
+const NATIVE = typeof window.rsr200NativeResize === 'function';
+const APPWIN = !NATIVE && window.toolbar && window.toolbar.visible === false; // msedge --app=...
+function fitMode() { return NATIVE || APPWIN || !!pipWin; }
+function pinned() { return NATIVE ? !!ui.onTop : !!pipWin; }
+let lastFit = '';
+function fitWindow() {
+  if (!fitMode()) return;
+  const d = doc(), w = d.defaultView, app = d.querySelector('.app');
+  if (!app) return;
+  const width = ui.view === 'window' ? 400 : Math.max(720, ui.stripWidth || 1100);
+  const height = Math.min(Math.ceil(app.getBoundingClientRect().height), ((w.screen && w.screen.availHeight) || 900) - 60);
+  const key = width + 'x' + height;
+  if (key === lastFit) return;
+  lastFit = key;
+  if (NATIVE && !pipWin) window.rsr200NativeResize(width, height);
+  else { try { w.resizeBy(width - w.innerWidth, height - w.innerHeight); } catch (e) {} }
+}
+
 // ---------------------------------------------------------------- stay on top
 // Chrome and Edge (116+) can keep a small window of the page above all other
 // windows (Document Picture-in-Picture). http://127.0.0.1 counts as secure.
 function pipSupported() { return 'documentPictureInPicture' in window; }
 function pipSize() {
-  if (ui.view === 'strip') return { width: 1100, height: ui.level === 0 ? 46 : ui.level === 1 ? 140 : 640 };
-  return { width: 400, height: ui.expanded ? 760 : 92 };
+  const app = document.querySelector('.app'), h = app ? Math.ceil(app.getBoundingClientRect().height) : 600;
+  return ui.view === 'strip' ? { width: Math.max(720, ui.stripWidth || 1100), height: h } : { width: 400, height: h };
 }
 async function togglePip() {
+  if (NATIVE) { ui.onTop = !ui.onTop; window.rsr200NativeOnTop(ui.onTop); return; }
   if (pipWin) { pipWin.close(); return; }
   if (!pipSupported()) {
     toast('Stay on top needs Chrome or Edge 116 or newer (or start the panel with the launcher, rsr200-panel).');
@@ -817,20 +841,16 @@ async function togglePip() {
     const w = await window.documentPictureInPicture.requestWindow(sz);
     for (const s of document.querySelectorAll('style')) w.document.head.appendChild(s.cloneNode(true));
     w.document.title = document.title;
-    w.document.body.className = 'pip';
+    w.document.body.className = 'fit';
     w.document.body.innerHTML = '<div id="root"></div><div id="toast" class="toast hidden" role="status"></div>';
     bindEvents(w.document);
     pipWin = w;
     document.getElementById('root').innerHTML = '<div class="app window" style="padding:16px;gap:10px"><b>The panel is in its stay-on-top window.</b><button class="btn" data-act="pin">Bring it back here</button></div>';
-    w.addEventListener('pagehide', () => { pipWin = null; render(); });
+    w.addEventListener('pagehide', () => { pipWin = null; lastFit = ''; render(); });
     render();
   } catch (e) { toast('Could not open the stay-on-top window: ' + e.message); }
 }
-function fitPip() {
-  if (!pipWin) return;
-  const sz = pipSize();
-  try { pipWin.resizeTo(sz.width, sz.height + (pipWin.outerHeight - pipWin.innerHeight)); } catch (e) {}
-}
+function fitPip() { lastFit = ''; }
 
 function bindEvents(d) {
   d.addEventListener('click', (e) => { if (e.target.closest('[data-act="pin"]') && d === document && pipWin) { pipWin.close(); return; } onClick(e); });
@@ -848,6 +868,13 @@ function bindEvents(d) {
 const _render = render;
 render = function () { savePrefs(); _render(); };
 bindEvents(document);
+if (NATIVE || APPWIN) document.body.classList.add('fit');
+if (NATIVE && ui.onTop) window.rsr200NativeOnTop(true);
+window.addEventListener('resize', () => {
+  if (!fitMode()) return;
+  if (ui.view === 'strip' && window.innerWidth >= 720) ui.stripWidth = window.innerWidth; // the user made the strip wider or narrower
+  lastFit = '';
+});
 if (new URLSearchParams(location.search).get('view') === 'strip') ui.view = 'strip';
 render();
 connect();

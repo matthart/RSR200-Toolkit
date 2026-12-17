@@ -1,6 +1,7 @@
 # Builds and installs the RSR200 driver for every program you use, in one go:
 # OnAir-SDR (MSYS2 UCRT64), SDRangel, FoxSDR and SDR++ (Visual Studio), and
-# rsr200_tcp.exe, the rtl_tcp server for welle.io.
+# rsr200_tcp.exe, the rtl_tcp server for welle.io, and rsr200_panel.exe, the
+# control panel (into the "Settings" folder, or "Panel" if set).
 #
 # The folders come from build-all.json next to this script (copy
 # build-all.example.json and edit it). A program whose folder is empty or
@@ -19,7 +20,7 @@ param(
     [string[]]$Only = @()
 )
 $ErrorActionPreference = "Stop"
-# -Only onair,sdrpp (names: onair, sdrangel, foxsdr, sdrpp, rtltcp) arrives as one string through powershell -File.
+# -Only onair,sdrpp (names: onair, sdrangel, foxsdr, sdrpp, rtltcp, panel) arrives as one string through powershell -File.
 $Only = @($Only | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ -ne "" })
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($Config -eq "") { $Config = Join-Path $root "build-all.json" }
@@ -110,6 +111,14 @@ $rtltcp = Get-Setting "RtlTcp"
 if ($rtltcp -and (Wanted "rtltcp")) {
     Run-Step "rsr200_tcp" {
         & (Join-Path $root "tools\rsr200_tcp\build-rsr200-tcp.ps1") -Install $rtltcp -FtdiDll (Get-Setting "FtdiDll") -WelleIo (Get-Setting "WelleIo")
+    }
+}
+
+# --- the control panel app (for every program): rsr200_panel.exe + desktop shortcut ---
+$panel = Get-Setting "Panel" (Get-Setting "Settings")
+if ($panel -and (Wanted "panel")) {
+    Run-Step "panel" {
+        & (Join-Path $root "tools\rsr200_panel\build-rsr200-panel.ps1") -Install $panel
     }
 }
 

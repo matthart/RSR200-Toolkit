@@ -139,17 +139,33 @@ The driver and `rsr200_tcp` both serve it, the same page, from memory:
 
 1. Start the stream in the program as usual. The driver opens its control port
    (127.0.0.1:55590) with the receiver.
-2. Open the panel: `rsr200-panel.cmd` (Windows, opens Edge or Chrome as a small
-   app window), `panel/rsr200-panel.sh` (Linux), or http://127.0.0.1:55590/ in
-   a browser.
+2. Open the panel: the **RSR200 panel** app (desktop shortcut, see below), or
+   `rsr200-panel.cmd` / `panel/rsr200-panel.sh` (Edge, Chrome or Chromium as a
+   small app window), or http://127.0.0.1:55590/ in any browser.
 3. In the program's RSR200 settings set **Control** to **External panel**.
    Until then the panel shows the values but its buttons are greyed out, and
    its banner says who is in control. `rsr200_tcp` has no controls of its own,
    so there the panel is always in control.
 
-The pin button keeps the panel on top of all other windows (Chrome or Edge 116
-or newer; Firefox shows the panel, but cannot pin it). The panel reconnects by
-itself when the program restarts the stream.
+The pin button keeps the panel on top of all other windows, and the window
+grows and shrinks with its content (switching from Diversity to Serial low makes
+it shorter). That works best in the panel app; in an Edge/Chrome app window too,
+and Chrome or Edge 116+ can pin a browser tab's panel as a small window. Firefox
+shows the panel but cannot pin it. The panel reconnects by itself when the
+program restarts the stream, and the app waits for the receiver if it starts
+first.
+
+**The panel app** (`tools/rsr200_panel`, `rsr200_panel.exe` on Windows) is a
+small window without browser frame that shows the same page through the
+system's web view: WebView2 on Windows 10/11 (built in), WebKitGTK on Linux.
+It remembers where its window was. Build it on Windows with
+`tools\rsr200_panel\build-rsr200-panel.ps1 -Install C:\radio\RSR200_CONFIG`
+(Visual Studio Build Tools, CMake; it also puts an "RSR200 panel" shortcut on
+the desktop), or with `build-all` (step `panel`). On Linux:
+`sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev`, then
+`cmake -S tools/rsr200_panel -B build-panel && cmake --build build-panel`.
+`rsr200_panel <port>` for another port. On Wayland the compositor decides
+whether a window may stay on top.
 
 Device arguments or settings file keys: `control=external` (start with the
 panel in control), `control_port=<port>` (default 55590, `off` = no control

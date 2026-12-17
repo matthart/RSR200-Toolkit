@@ -11,7 +11,12 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   null / peak), and a Receiver tab (status and log, settings, profiles,
   diagnostics). Built into the driver and `rsr200_tcp` (served at
   http://127.0.0.1:55590/), stay on top with the pin button (Chrome/Edge),
-  launchers `rsr200-panel.cmd` and `rsr200-panel.sh`.
+  launchers `rsr200-panel.cmd` and `rsr200-panel.sh`. The profile selection
+  sits at the bottom; the window follows its content's height.
+* **Panel app** `rsr200_panel` (`tools/rsr200_panel`): the panel in a window of
+  its own, without a browser (WebView2 on Windows, WebKitGTK on Linux), with
+  real stay on top, remembered position, and a desktop shortcut from
+  `build-rsr200-panel.ps1` / `build-all` (step `panel`).
 * The **SoapySDR driver** opens the control port too, with profiles from the
   settings file it read, and passes its log to the panel. New first setting
   `control` (This program / External panel): with External panel the
