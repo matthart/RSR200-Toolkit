@@ -24,6 +24,13 @@
 // RSR200_SECTION) reads [name] instead of the program's own section, e.g. one
 // per rtl_tcp client.
 //
+// Profiles: a section [profile Evening DX] holds settings under a name. A
+// program's section (or the lines before the first section) picks the one
+// loaded at start with "profile = Evening DX". Order, later wins: lines for
+// every program, the profile, the program's section, the device arguments.
+// The control panel saves, renames and deletes profiles; that rewrites only
+// the one section (or the one "profile =" line) and keeps the rest of the file.
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
@@ -38,8 +45,13 @@ typedef std::map<std::string, std::string> ConfigValues;
 struct ConfigFile {
     std::string path;                  // the file looked for, empty if turned off
     bool found = false;                // the file exists and was read
-    ConfigValues values;               // key -> value for this program
+    std::string section;               // the program section that was read
+    ConfigValues values;               // key -> value for this program, profile included
     std::vector<std::string> warnings; // lines that could not be read
+    std::vector<std::string> profiles;            // names of all [profile ...] sections, file order
+    std::map<std::string, ConfigValues> profileValues; // by lower-case name
+    std::string startupProfile;        // "profile =" for this program, as written there; "" = none
+    std::string loadedProfile;         // the profile's name as in its section header, "" if none was loaded
 };
 
 // The file name the driver uses, from the config argument, RSR200_CONFIG or the
@@ -63,5 +75,27 @@ ConfigFile loadConfig(const std::string &path, const std::string &section = std:
 // 'args' with the file's values added; a key already in 'args' wins. 'added'
 // receives "key=value, ..." of what came from the file.
 ConfigValues mergeConfig(const ConfigValues &args, const ConfigFile &cfg, std::string &added);
+
+// --- Profiles ---------------------------------------------------------------
+
+// "" if 'name' can be a profile name, else why not (empty, too long, or one of # ; | [ ] =).
+std::string checkProfileName(const std::string &name);
+
+// The values of profile 'name' (case ignored); false if there is none.
+bool findProfile(const ConfigFile &cfg, const std::string &name, ConfigValues &values, std::string *realName = nullptr);
+
+// Text edits that keep everything else: comments, other sections, order.
+// The section [profile name] gets exactly 'values' (created at the end if new).
+std::string setProfileSection(const std::string &text, const std::string &name, const ConfigValues &values);
+// Removes [profile name] with its lines, and "profile = name" lines that pick it.
+std::string removeProfileSection(const std::string &text, const std::string &name);
+// Renames the section and the "profile =" lines that pick it.
+std::string renameProfileSection(const std::string &text, const std::string &from, const std::string &to);
+// Sets key = value in [section] (created if missing); an empty value removes the line.
+std::string setSectionKey(const std::string &text, const std::string &section, const std::string &key, const std::string &value);
+
+// Reads / writes the whole file (the folder is created if missing). False and 'error' on failure.
+bool readConfigText(const std::string &path, std::string &text);
+bool writeConfigText(const std::string &path, const std::string &text, std::string &error);
 
 } // namespace rsr200

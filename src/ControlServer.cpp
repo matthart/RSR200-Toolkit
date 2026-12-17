@@ -104,6 +104,15 @@ std::string base64(const std::string &data)
 // Receiver keys
 // ---------------------------------------------------------------------------
 
+const std::vector<std::string> &receiverProfileKeys()
+{
+    // Not the ADC clock, sample width or auto clock: the program's sample rate sets those.
+    static const std::vector<std::string> keys = {"gps_control", "iq_swap", "input1", "input2", "dsp_mode", "div_magnitude",
+                                                  "div_phase", "ant1", "ant2", "rla4_dir1", "rla4_dir2", "gain1", "gain2",
+                                                  "vhf_preamp", "auto_att_hold", "auto_att"};
+    return keys;
+}
+
 const std::vector<std::string> &receiverControlKeys()
 {
     static const std::vector<std::string> keys = {"antenna", "input1", "input2", "dsp_mode", "div_magnitude",
@@ -189,6 +198,7 @@ button{padding:6px 14px;margin:2px;border:1px solid #bbb;border-radius:6px;backg
 button.on{background:#2563eb;color:#fff;border-color:#2563eb}
 input[type=range]{width:100%}label{display:block;margin-top:6px}
 .off fieldset{opacity:.45;pointer-events:none}
+#prof input[type=text],#pname{padding:5px;border:1px solid #bbb;border-radius:6px;width:150px}select{padding:5px;min-width:150px}
 table{border-collapse:collapse;font:12px monospace}td{padding:1px 8px 1px 0}
 #info{font:13px system-ui,sans-serif}#info td:first-child{color:#666}
 #log{font:11px monospace;height:160px;overflow:auto;margin:0;white-space:pre-wrap}
@@ -208,6 +218,11 @@ table{border-collapse:collapse;font:12px monospace}td{padding:1px 8px 1px 0}
 <label>Output level: <span id="v_level"></span> dBFS</label>
 </fieldset>
 </div>
+<fieldset id="prof"><legend>Profile</legend>
+<select id="plist"></select> <button id="pload">Load</button> <span id="pstate"></span><br>
+<input id="pname" placeholder="name" maxlength="40"> <button id="psave">Save</button> <button id="pren">Rename to</button> <button id="pdel">Delete</button><br>
+<label><input type="checkbox" id="pstart"> Load the selected profile when the program starts</label>
+</fieldset>
 <fieldset><legend>Status</legend><table id="info"></table></fieldset>
 <fieldset><legend>Log</legend><pre id="log"></pre></fieldset>
 <details><summary>All values</summary><table id="all"></table></details>
@@ -232,12 +247,24 @@ var INFO=[['Program',function(){return s.client?s.client+' connected':'no client
 function send(t){if(ws&&ws.readyState==1)ws.send(t)}
 document.querySelectorAll('button[data-k]').forEach(function(b){b.onclick=function(){send('set '+b.dataset.k+'='+b.dataset.v)}});
 document.querySelectorAll('input[data-k]').forEach(function(r){r.oninput=function(){send('set '+r.dataset.k+'='+r.value)}});
+var $=function(i){return document.getElementById(i)};
+$('pload').onclick=function(){if($('plist').value)send('set profile='+$('plist').value)};
+$('psave').onclick=function(){var n=$('pname').value.trim()||$('plist').value;if(n)send('set profile_save='+n)};
+$('pren').onclick=function(){var n=$('pname').value.trim();if(n&&$('plist').value)send('set profile_rename='+$('plist').value+'|'+n)};
+$('pdel').onclick=function(){if($('plist').value&&confirm('Delete profile '+$('plist').value+'?'))send('set profile_delete='+$('plist').value)};
+$('pstart').onchange=function(){send('set profile_startup='+($('pstart').checked?$('plist').value:''))};
+$('plist').onchange=function(){$('pstart').checked=($('plist').value.toLowerCase()==(s.profile_startup||'').toLowerCase())};
 function show(){
  document.querySelectorAll('button[data-k]').forEach(function(b){b.className=s[b.dataset.k]==b.dataset.v?'on':''});
  document.querySelectorAll('input[data-k]').forEach(function(r){if(document.activeElement!==r&&s[r.dataset.k]!==undefined)r.value=s[r.dataset.k]});
  ['rla4_dir1','div_magnitude','div_phase','level'].forEach(function(k){var e=document.getElementById('v_'+k);if(e)e.textContent=s[k]||'-'});
  var ext=s.control=='external';ui.className=ext?'':'off';
  document.getElementById('st').textContent=(s.host||'?')+' \u00b7 RSR200 '+(s.serial||'')+' \u00b7 '+(s.link||'')+' \u00b7 '+(ext?'control: this panel':'control: '+(s.host||'host')+' (panel disabled)');
+ var pl=$('plist'),names=s.profiles?s.profiles.split('|'):[],cur=pl.value;
+ if(pl.dataset.n!==s.profiles){pl.innerHTML='';names.forEach(function(n){var o=document.createElement('option');o.textContent=n;pl.appendChild(o)});pl.dataset.n=s.profiles;pl.value=s.profile&&names.indexOf(s.profile)>=0?s.profile:(names.indexOf(cur)>=0?cur:(names[0]||''))}
+ $('prof').style.display=s.profiles===undefined?'none':'';
+ $('pstate').textContent=s.profile?'active: '+s.profile+(s.profile_dirty=='true'?' (changed)':''):'no profile active';
+ if(document.activeElement!==$('pstart'))$('pstart').checked=!!pl.value&&pl.value.toLowerCase()==(s.profile_startup||'').toLowerCase();
  var t='';INFO.forEach(function(r){t+='<tr><td>'+r[0]+'</td><td>'+esc(r[1]())+'</td></tr>'});document.getElementById('info').innerHTML=t;
  var h='';Object.keys(s).sort().forEach(function(k){h+='<tr><td>'+esc(k)+'</td><td>'+esc(s[k])+'</td></tr>'});document.getElementById('all').innerHTML=h;
 }
@@ -385,6 +412,10 @@ bool ControlServer::start(const std::string &address, int port, std::string &err
     _run = true;
     {
         std::lock_guard<std::mutex> lock(_stateMutex);
+        _activeProfile = _host.loadedProfile;
+        _cfgReadAt = std::chrono::steady_clock::time_point();
+        _last = currentState();
+        if (!_activeProfile.empty()) snapshotProfile(_last);
         _last = currentState();
     }
     _acceptThread = std::thread(&ControlServer::acceptLoop, this);
@@ -442,7 +473,124 @@ Args ControlServer::currentState()
         if (_log) _log(LOG_WARNING, std::string("control port: ") + e.what());
     }
     if (!s.count("control")) s["control"] = "external";
+    if (!_host.configPath.empty()) {
+        const ConfigFile &cfg = profileFile(false);
+        std::string names;
+        for (const auto &p : cfg.profiles) names += (names.empty() ? "" : "|") + p;
+        s["profiles"] = names;
+        s["profile"] = _activeProfile;
+        s["profile_startup"] = cfg.startupProfile;
+        bool dirty = false;
+        if (!_activeProfile.empty())
+            for (const auto &kv : _profileSnapshot) {
+                auto it = s.find(kv.first);
+                if (it != s.end() && it->second != kv.second) dirty = true;
+            }
+        s["profile_dirty"] = dirty ? "true" : "false";
+    }
     return s;
+}
+
+const ConfigFile &ControlServer::profileFile(bool reload)
+{
+    // Re-read at most every 2 s: someone may edit the file in Notepad
+    auto now = std::chrono::steady_clock::now();
+    if (reload || now - _cfgReadAt > std::chrono::seconds(2)) {
+        _cfg = loadConfig(_host.configPath, _host.section);
+        _cfgReadAt = now;
+    }
+    return _cfg;
+}
+
+void ControlServer::snapshotProfile(const Args &hostState)
+{
+    _profileSnapshot.clear();
+    for (const auto &k : _host.profileKeys) {
+        auto it = hostState.find(k);
+        if (it != hostState.end()) _profileSnapshot[k] = it->second;
+    }
+}
+
+std::string ControlServer::applyProfile(const std::string &name)
+{
+    ConfigValues values;
+    std::string real;
+    if (!findProfile(profileFile(true), name, values, &real)) return "no profile " + name;
+    // "antenna" first (it may change dsp_mode and input2), then the profile keys
+    // in their order, then anything else written by hand
+    std::vector<std::string> order;
+    if (values.count("antenna")) order.push_back("antenna");
+    for (const auto &k : _host.profileKeys)
+        if (values.count(k) && k != "antenna") order.push_back(k);
+    for (const auto &kv : values)
+        if (std::find(order.begin(), order.end(), kv.first) == order.end()) order.push_back(kv.first);
+    std::string firstError;
+    for (const auto &k : order) {
+        std::string e = _host.set ? _host.set(k, values[k]) : std::string("not writable");
+        if (!e.empty() && firstError.empty()) firstError = k + ": " + e;
+    }
+    _activeProfile = real;
+    Args s;
+    try {
+        s = _host.state();
+    } catch (const std::exception &) {
+    }
+    snapshotProfile(s);
+    if (_log) _log(LOG_INFO, "profile \"" + real + "\" loaded" + (firstError.empty() ? "" : " (" + firstError + ")"));
+    return firstError;
+}
+
+std::string ControlServer::setProfile(const std::string &key, const std::string &value, bool &handled)
+{
+    handled = key == "profile" || key == "profile_save" || key == "profile_delete" || key == "profile_rename" ||
+              key == "profile_startup";
+    if (!handled) return "";
+    if (_host.configPath.empty()) return "no settings file, so no profiles";
+    if (key == "profile") return applyProfile(value);
+
+    std::string text, err;
+    readConfigText(_host.configPath, text); // a missing file is created
+    const ConfigFile &cfg = profileFile(true);
+    ConfigValues dummy;
+    std::string real;
+    if (key == "profile_save") {
+        std::string bad = checkProfileName(value);
+        if (!bad.empty()) return bad;
+        if (findProfile(cfg, value, dummy, &real) && real != value) text = removeProfileSection(text, real); // new spelling
+        Args s = _host.state();
+        ConfigValues save;
+        for (const auto &k : _host.profileKeys) {
+            auto it = s.find(k);
+            if (it != s.end() && !it->second.empty()) save[k] = it->second;
+        }
+        if (!writeConfigText(_host.configPath, setProfileSection(text, value, save), err)) return err;
+        _activeProfile = value;
+        snapshotProfile(s);
+        if (_log) _log(LOG_INFO, "profile \"" + value + "\" saved in " + _host.configPath);
+    } else if (key == "profile_delete") {
+        if (!findProfile(cfg, value, dummy, &real)) return "no profile " + value;
+        if (!writeConfigText(_host.configPath, removeProfileSection(text, real), err)) return err;
+        if (lower(_activeProfile) == lower(real)) _activeProfile.clear();
+        if (_log) _log(LOG_INFO, "profile \"" + real + "\" deleted");
+    } else if (key == "profile_rename") {
+        size_t bar = value.find('|');
+        if (bar == std::string::npos) return "old|new expected";
+        const std::string from = trim(value.substr(0, bar)), to = trim(value.substr(bar + 1));
+        if (!findProfile(cfg, from, dummy, &real)) return "no profile " + from;
+        std::string bad = checkProfileName(to);
+        if (!bad.empty()) return bad;
+        if (lower(from) != lower(to) && findProfile(cfg, to, dummy)) return "profile " + to + " exists already";
+        if (!writeConfigText(_host.configPath, renameProfileSection(text, real, to), err)) return err;
+        if (lower(_activeProfile) == lower(real)) _activeProfile = to;
+        if (_log) _log(LOG_INFO, "profile \"" + real + "\" renamed to \"" + to + "\"");
+    } else { // profile_startup
+        if (!value.empty() && !findProfile(cfg, value, dummy, &real)) return "no profile " + value;
+        if (_host.section.empty()) return "no program section";
+        if (!writeConfigText(_host.configPath, setSectionKey(text, _host.section, "profile", real), err)) return err;
+        if (_log) _log(LOG_INFO, real.empty() ? "no profile at start in [" + _host.section + "]" : "profile \"" + real + "\" loads at start in [" + _host.section + "]");
+    }
+    profileFile(true);
+    return "";
 }
 
 std::string ControlServer::greeting() const
@@ -579,7 +727,14 @@ void ControlServer::handleLine(Client &c, const std::string &raw)
                     if (eq == std::string::npos || eq == 0) { err = "expected key=value: " + w; break; }
                     const std::string k = w.substr(0, eq), v = w.substr(eq + 1);
                     if (k == "control") { err = "control: read-only, set it in the program"; break; }
-                    std::string e = _host.set ? _host.set(k, v) : std::string("not writable");
+                    bool profileKey = false;
+                    std::string e;
+                    try {
+                        e = setProfile(k, v, profileKey);
+                        if (!profileKey) e = _host.set ? _host.set(k, v) : std::string("not writable");
+                    } catch (const std::exception &ex) {
+                        e = ex.what();
+                    }
                     if (!e.empty()) { err = k + ": " + e; break; }
                     if (_log) _log(LOG_INFO, "control port " + c.peer + ": " + k + "=" + v);
                 }

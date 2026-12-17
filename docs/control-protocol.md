@@ -139,6 +139,32 @@ Host-specific keys, `rsr200_tcp`:
 | `resampling` | `true` when `rsr200_tcp` resamples to `rate_requested` |
 | `client_gain` | dB of tuner gain the client set, empty without one |
 
+### Profiles
+
+Named sets of settings in the settings file `rsr200.conf`, in sections
+`[profile NAME]`. A program's section picks the one loaded at start with
+`profile = NAME`. See README, *Settings file*. Hosts without a settings file
+(`config=none`) have none of these keys.
+
+| Key | |
+|---|---|
+| `profiles` | read-only: all names, separated by `\|`, in file order |
+| `profile` | the active profile, empty if none. **Write** a name to load it: its values are set one by one, `antenna` first; `error` names the first key that was refused, the others are still set. |
+| `profile_dirty` | read-only: `true` once a setting differs from the active profile |
+| `profile_startup` | the profile this program loads at start. **Write** a name to change it (written as `profile = NAME` into the program's section), or nothing (`set profile_startup=`) for none. |
+| `profile_save` | write-only: saves the current settings under this name (new, or replaces it) and makes it active |
+| `profile_rename` | write-only: `old\|new` |
+| `profile_delete` | write-only: deletes it, and `profile =` lines that pick it |
+
+Names: up to 40 characters, spaces allowed (`set profile=Evening DX`), not
+`# ; | [ ] =`. Case is ignored when looking a name up. A profile saves the
+host's profile keys: for the receiver `input1`, `input2`, `dsp_mode`,
+`div_magnitude`, `div_phase`, `ant1`, `ant2`, `rla4_dir1`, `rla4_dir2`,
+`gain1`, `gain2`, `vhf_preamp`, `auto_att_hold`, `auto_att`, `gps_control`,
+`iq_swap` (not the ADC clock or sample width, which follow the program's sample
+rate); `rsr200_tcp` adds `auto_input` and `digital_gain`. Saving rewrites
+only that profile's section; comments and the rest of the file stay.
+
 A tool should ignore keys it does not know: later versions add keys, and the
 greeting's number goes up only for changes that break existing tools.
 

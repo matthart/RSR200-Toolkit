@@ -109,11 +109,72 @@ static void testConfigFile()
     }
 }
 
+static void testProfiles()
+{
+    const std::string text =
+        "ant1 = rla4\n"
+        "gain1 = -5\n"
+        "\n"
+        "# my evening setup\n"
+        "[profile Evening DX]\n"
+        "ant1 = 12v\n"
+        "rla4_dir1 = 45   ; north-east\n"
+        "gain1 = 0\n"
+        "\n"
+        "[rsr200_tcp]\n"
+        "profile = evening dx\n"
+        "gain1 = 3\n"
+        "\n"
+        "[Profile VHF]\n"
+        "input1 = vhf\n";
+    ConfigFile c = parseConfig(text, "rsr200_tcp");
+    CHECK(c.profiles.size() == 2 && c.profiles[0] == "Evening DX" && c.profiles[1] == "VHF");
+    CHECK(c.startupProfile == "evening dx" && c.loadedProfile == "Evening DX");
+    // common lines, then the profile, then the program section
+    CHECK(c.values["ant1"] == "12v" && c.values["rla4_dir1"] == "45" && c.values["gain1"] == "3");
+    CHECK(c.values.count("profile") == 0 && c.values.count("input1") == 0);
+    ConfigFile o = parseConfig(text, "onair");
+    CHECK(o.loadedProfile.empty() && o.values["ant1"] == "rla4");
+    CHECK(parseConfig("profile = nope\n", "x").warnings.size() == 1);
+
+    CHECK(checkProfileName("Evening DX").empty() && !checkProfileName("a;b").empty() && !checkProfileName("").empty() &&
+          !checkProfileName("x|y").empty() && !checkProfileName(" x").empty());
+
+    // Save over an existing profile: only its section changes, comments stay
+    std::string t2 = setProfileSection(text, "evening DX", {{"ant1", "off"}, {"gain2", "-3"}});
+    ConfigFile c2 = parseConfig(t2, "rsr200_tcp");
+    CHECK(c2.profiles.size() == 2 && c2.profiles[0] == "evening DX");
+    CHECK(c2.values["ant1"] == "off" && c2.values["gain2"] == "-3" && c2.values.count("rla4_dir1") == 0);
+    CHECK(t2.find("# my evening setup") != std::string::npos && t2.find("[rsr200_tcp]\ngain1") == std::string::npos);
+    CHECK(t2.find("gain1 = 3") != std::string::npos);
+    // A new one goes at the end
+    std::string t3 = setProfileSection(text, "Night", {{"ant1", "rla4"}});
+    CHECK(parseConfig(t3, "x").profiles.size() == 3 && t3.substr(t3.size() - 28) == "[profile Night]\nant1 = rla4\n");
+    // Rename: section and "profile =" lines
+    std::string t4 = renameProfileSection(text, "EVENING dx", "Grey line");
+    ConfigFile c4 = parseConfig(t4, "rsr200_tcp");
+    CHECK(c4.profiles[0] == "Grey line" && c4.loadedProfile == "Grey line" && c4.values["rla4_dir1"] == "45");
+    // Delete: the section and the line that picks it
+    std::string t5 = removeProfileSection(text, "evening dx");
+    ConfigFile c5 = parseConfig(t5, "rsr200_tcp");
+    CHECK(c5.profiles.size() == 1 && c5.startupProfile.empty() && c5.values["ant1"] == "rla4" && c5.warnings.empty());
+    CHECK(t5.find("# my evening setup") != std::string::npos);
+    // Startup profile per program section
+    std::string t6 = setSectionKey(text, "onair", "profile", "VHF");
+    CHECK(parseConfig(t6, "onair").values["input1"] == "vhf");
+    std::string t7 = setSectionKey(t6, "rsr200_tcp", "profile", "");
+    CHECK(parseConfig(t7, "rsr200_tcp").loadedProfile.empty() && parseConfig(t7, "rsr200_tcp").values["gain1"] == "3");
+    // CRLF files stay CRLF
+    std::string crlf = setProfileSection("a = 1\r\n", "P", {{"b", "2"}});
+    CHECK(crlf == "a = 1\r\n\r\n[profile P]\r\nb = 2\r\n");
+}
+
 int main()
 {
     SoapySDR::setLogLevel(SOAPY_SDR_WARNING);
     testProtocolHelpers();
     testConfigFile();
+    testProfiles();
 
     auto fakeOwned = std::unique_ptr<FakeRSR200>(new FakeRSR200());
     FakeRSR200 *fake = fakeOwned.get();

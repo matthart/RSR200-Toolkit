@@ -240,9 +240,85 @@ static void testControlPort(int cport)
     CLOSESOCK(w);
 }
 
+// Profiles over the control port, with a stand-in host and a settings file
+static void testControlProfiles()
+{
+    const char *path = "test_rsr200_profiles.conf";
+    FILE *f = std::fopen(path, "wb");
+    std::fputs("# keep me\n[profile Day]\nant1 = off\nrla4_dir1 = 10\n\n[rsr200_tcp]\nprofile = Day\n", f);
+    std::fclose(f);
+    static std::mutex m;
+    static Args st;
+    st = {{"ant1", "off"}, {"rla4_dir1", "10"}, {"gain1", "0"}};
+    ControlServer::Host h;
+    h.name = "test";
+    h.state = [] { std::lock_guard<std::mutex> l(m); return st; };
+    h.set = [](const std::string &k, const std::string &v) -> std::string {
+        std::lock_guard<std::mutex> l(m);
+        if (!st.count(k)) return "not writable";
+        st[k] = v;
+        return "";
+    };
+    h.configPath = path;
+    h.section = "rsr200_tcp";
+    h.profileKeys = {"ant1", "rla4_dir1"};
+    h.loadedProfile = "Day";
+    ControlServer server(h, nullptr);
+    std::string err;
+    CHECK(server.start("127.0.0.1", 0, err));
+    socket_t a = connectTo(server.port());
+    std::string seen;
+    readUntil(a, "state rla4_dir1=", &seen);
+    CHECK(seen.find("state profiles=Day\n") != std::string::npos && seen.find("state profile=Day\n") != std::string::npos);
+    CHECK(seen.find("state profile_startup=Day\n") != std::string::npos && seen.find("state profile_dirty=false\n") != std::string::npos);
+
+    // A change makes it dirty; save under a new name with a space
+    sendText(a, "set rla4_dir1=90\n");
+    CHECK(readUntil(a, "state profile_dirty=") == "state profile_dirty=true");
+    sendText(a, "set profile_save=Evening DX\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    CHECK(readUntil(a, "state profiles=") == "state profiles=Day|Evening DX");
+    sendText(a, "get profile profile_dirty\n");
+    CHECK(readUntil(a, "state profile=") == "state profile=Evening DX");
+    CHECK(readUntil(a, "state profile_dirty=") == "state profile_dirty=false");
+    CHECK(readUntil(a, "ok") == "ok");
+    // Load the other one: the host gets its values
+    sendText(a, "set profile=day\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    {
+        std::lock_guard<std::mutex> l(m);
+        CHECK(st["rla4_dir1"] == "10");
+    }
+    sendText(a, "set profile_startup=Evening DX\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    sendText(a, "set profile_rename=Day|Grey line\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    sendText(a, "set profile_rename=Grey line|Evening DX\n");
+    CHECK(readUntil(a, "error").find("exists already") != std::string::npos);
+    sendText(a, "set profile_save=bad;name\n");
+    CHECK(readUntil(a, "error").find("no ';'") != std::string::npos);
+    sendText(a, "set profile_delete=Grey line\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    sendText(a, "get profiles profile profile_startup\n");
+    CHECK(readUntil(a, "state profiles=") == "state profiles=Evening DX");
+    CHECK(readUntil(a, "state profile=") == "state profile=");
+    CHECK(readUntil(a, "state profile_startup=") == "state profile_startup=Evening DX");
+    CLOSESOCK(a);
+    server.stop();
+
+    std::string text;
+    readConfigText(path, text);
+    CHECK(text.find("# keep me") == 0);
+    ConfigFile cfg = loadConfig(path, "rsr200_tcp");
+    CHECK(cfg.loadedProfile == "Evening DX" && cfg.values["rla4_dir1"] == "90" && cfg.values["ant1"] == "off");
+    CHECK(cfg.profileValues["evening dx"].count("gain1") == 0); // only the host's profile keys
+    std::remove(path);
+}
+
 int main()
 {
     testResampler();
+    testControlProfiles();
     const int port = 41234;
     std::thread server([&]() {
         std::string p = std::to_string(port);

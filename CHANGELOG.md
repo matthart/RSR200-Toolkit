@@ -21,6 +21,13 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   keys for the client, requested and actual rate, resampling, ADC clock,
   decimation, bits, channels, ATT, packets (with `packets_reset`), GPS lock,
   driver version. The built-in page shows them in a status table and a log.
+* Profiles in `rsr200.conf`: `[profile NAME]` sections, `profile = NAME` in a
+  program's section loads one at start (after the common lines, before the
+  program's own lines). The control port lists, loads, saves, renames and
+  deletes them (`profiles`, `profile`, `profile_dirty`, `profile_startup`,
+  `profile_save`, `profile_rename`, `profile_delete`); saving rewrites only
+  that section. In `rsr200_tcp` now; the driver gets it with its control port.
+  A program's own section now always wins over `[*]` lines, wherever they are.
 * New sensors `level` (power of the delivered I/Q in dBFS), `packets`,
   `gps_locked`, `decimation`, `channels`; new setting `auto_att_hold` (µs).
 * Writable over the control port too: `adc_clock`, `auto_clock`,

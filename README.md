@@ -299,6 +299,37 @@ program sets them after the receiver has opened. To apply a changed file, close 
 radio in the program and open it again. The driver logs which values it took
 from the file (`RSR200: settings file ...`).
 
+### Profiles
+
+A profile is a named set of settings in the same file, in a section
+`[profile NAME]`. A program's section picks the profile it loads at start with
+`profile = NAME`:
+
+```ini
+[profile Evening DX]
+ant1 = rla4
+rla4_dir1 = 45
+dsp_mode = diversity
+input2 = hf2
+
+[profile DAB]
+input1 = vhf
+vhf_preamp = true
+
+[rsr200_tcp]
+profile = Evening DX
+
+[welle-io]
+profile = DAB
+```
+
+Order, later wins: lines for every program, the profile, the program's own
+section, the device string or command line. The control panel (and the
+built-in page of the control port) lists, loads, saves, renames and deletes
+profiles and picks the one loaded at start; it changes only that one section
+or `profile =` line and keeps comments and everything else in the file.
+Names: up to 40 characters, spaces allowed, not `# ; | [ ] =`.
+
 ## FoxSDR
 
 [FoxSDR](https://github.com/wonderingStars/foxsdr) reaches radios it has no own

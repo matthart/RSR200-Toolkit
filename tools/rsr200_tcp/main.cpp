@@ -347,10 +347,16 @@ private:
 
 // The control port's view of rsr200_tcp: the receiver's keys plus
 // auto_input, digital_gain and client.
-ControlServer::Host controlHost(Receiver &rx, Shared &shared)
+ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &cfg)
 {
     ControlServer::Host h;
     h.name = "rsr200_tcp";
+    h.configPath = cfg.path;
+    h.section = cfg.section;
+    h.loadedProfile = cfg.loadedProfile;
+    h.profileKeys = receiverProfileKeys();
+    h.profileKeys.push_back("auto_input"); // after the inputs, which turn it off
+    h.profileKeys.push_back("digital_gain");
     h.state = [&rx, &shared]() {
         Args s = receiverControlState(rx);
         s["control"] = "external"; // rsr200_tcp has no GUI of its own: the panel is in charge
@@ -389,6 +395,7 @@ ControlServer::Host controlHost(Receiver &rx, Shared &shared)
             shared.digitalGainDb = std::max(-10.0, std::min(80.0, v));
             return "";
         }
+        if (key == "adc_clock" || key == "auto_clock") return "set by the rtl_tcp client's sample rate";
         std::string e = receiverControlSet(rx, key, value);
         // The panel chose the input: no more switching by frequency.
         if (e.empty() && (key == "antenna" || key == "input1" || key == "input2" || key == "dsp_mode")) shared.autoInput = false;
@@ -414,7 +421,9 @@ int main(int argc, char **argv)
     if (cfg.found) {
         for (const auto &w : cfg.warnings) logLine("WARNING: %s, %s", cfg.path.c_str(), w.c_str());
         std::string sec = effectiveSection(argOf(opt.args, "section"));
-        logLine("settings file %s, section [%s]: %s", cfg.path.c_str(), sec.c_str(), added.empty() ? "nothing to add" : added.c_str());
+        logLine("settings file %s, section [%s]%s: %s", cfg.path.c_str(), sec.c_str(),
+                cfg.loadedProfile.empty() ? "" : (", profile \"" + cfg.loadedProfile + "\"").c_str(),
+                added.empty() ? "nothing to add" : added.c_str());
     }
     // rtl_tcp clients ask for exact rates such as 2.048 MSps: move the ADC clock.
     if (!args.count("auto_clock")) args["auto_clock"] = "true";
@@ -432,6 +441,7 @@ int main(int argc, char **argv)
 #endif
     Shared shared;
     shared.autoInput = argOf(args, "input1").empty() && argOf(args, "antenna").empty();
+    if (!argOf(args, "auto_input").empty()) shared.autoInput = argOf(args, "auto_input") == "true";
     {
         std::string dg = argOf(args, "digital_gain");
         if (!dg.empty() && dg != "auto") {
@@ -460,7 +470,7 @@ int main(int argc, char **argv)
         int p = cport.empty() ? CONTROL_DEFAULT_PORT : std::atoi(cport.c_str());
         std::string caddr = argOf(args, "control_address");
         if (caddr.empty()) caddr = "127.0.0.1";
-        control.reset(new ControlServer(controlHost(*rx, shared), receiverLog));
+        control.reset(new ControlServer(controlHost(*rx, shared, cfg), receiverLog));
         control->setWebRoot(argOf(args, "panel_dir"));
         std::string err;
         if (control->start(caddr, p, err)) {

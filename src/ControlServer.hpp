@@ -9,7 +9,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "ConfigFile.hpp"
 #include "Receiver.hpp"
+
+#include <chrono>
 
 #include <atomic>
 #include <deque>
@@ -33,6 +36,12 @@ public:
         std::function<Args()> state;        // every key with its current value, "control" included
         // Applies one key; returns "" on success, else the reason it was refused.
         std::function<std::string(const std::string &key, const std::string &value)> set;
+
+        // Profiles in the settings file (ConfigFile.hpp). Empty configPath = none.
+        std::string configPath;           // rsr200.conf
+        std::string section;              // this program's section, for profile_startup
+        std::vector<std::string> profileKeys; // what a profile saves, in the order it is applied
+        std::string loadedProfile;        // the profile loaded at start, "" if none
     };
 
     ControlServer(Host host, LogFunction log);
@@ -67,6 +76,11 @@ private:
     void broadcast(const std::vector<std::string> &lines);
     std::string greeting() const;
     Args currentState();
+    // Profile keys of set; 'handled' false for any other key.
+    std::string setProfile(const std::string &key, const std::string &value, bool &handled);
+    std::string applyProfile(const std::string &name);
+    void snapshotProfile(const Args &hostState);
+    const ConfigFile &profileFile(bool reload);
 
     Host _host;
     LogFunction _log;
@@ -86,6 +100,12 @@ private:
     Args _last;
     std::atomic<bool> _changed{false};
 
+    // Profiles, guarded by _stateMutex
+    std::string _activeProfile;
+    Args _profileSnapshot; // the profile's keys as the host reported them after loading or saving
+    ConfigFile _cfg;
+    std::chrono::steady_clock::time_point _cfgReadAt;
+
     std::mutex _logMutex;
     std::deque<std::string> _logHistory;
 };
@@ -96,6 +116,8 @@ Args receiverControlState(Receiver &rx);
 std::string receiverControlSet(Receiver &rx, const std::string &key, const std::string &value);
 // Writable keys (antenna, input1, ...), as receiverControlSet takes them.
 const std::vector<std::string> &receiverControlKeys();
+// What a profile saves of a Receiver, in the order it is applied.
+const std::vector<std::string> &receiverProfileKeys();
 
 // For tests and the WebSocket handshake.
 std::string sha1(const std::string &data);       // 20 raw bytes
