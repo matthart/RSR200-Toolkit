@@ -10,7 +10,10 @@ use the ExtIO DLL.
 It also contains a native module for [SDR++](https://www.sdrpp.org) and an
 [rtl_tcp server](#rtl_tcp-server-for-eg-welleio) for programs such as
 [welle.io](https://www.welle.io), which share the receiver code with the
-SoapySDR driver.
+SoapySDR driver, and an external [control panel](#control-panel) that sets
+antenna, RLA4 direction, ATT and diversity while a program streams.
+
+<p align="center"><img src="docs/images/panel-hf1-rla4.png" width="300" alt="RSR200 control panel: HF1 with RLA4 direction picker"> <img src="docs/images/panel-diversity.png" width="300" alt="RSR200 control panel: diversity mixing with drag pad and level meter"></p>
 
 > **AI notice.** This software was created with the help of AI: the code, the
 > build scripts and this documentation were written largely by
@@ -25,7 +28,7 @@ It was written from Reuter's protocol description *Datenprotokolle RSR200*,
 issue 0.52, for **firmware 2.25**. Its automatic tests run against a simulated
 RSR200.
 
-**Version 1.1.1** (see [CHANGELOG.md](CHANGELOG.md)). The driver reports its
+**Version 1.2.0** (see [CHANGELOG.md](CHANGELOG.md)). The driver reports its
 version as `driver_version` in the hardware info (`SoapySDRUtil --probe`) and
 in the log line when the receiver opens.
 
@@ -57,10 +60,11 @@ Ready-built files for Windows x64 are on the
 | `rsr200_sdrangel.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
 | `rsr200_foxsdr.dll` | FoxSDR (MSVC, FoxSDR's SoapySDR ABI) | a folder that FoxSDR gets in `SOAPY_SDR_PLUGIN_PATH` from a starter, see [FoxSDR](#foxsdr) |
 | `rsr200_sdrpp.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
+| `rsr200_panel.exe` | the [control panel](#control-panel) app, for every program | any folder, e.g. `C:\radio\RSR200_CONFIG` |
 | `rsr200_tcp.exe` | welle.io and other rtl_tcp programs | any folder, e.g. `C:\radio\RSR200_CONFIG`, see [rtl_tcp server](#rtl_tcp-server-for-eg-welleio) |
 | `rsr200.conf.example` | the [settings file](#settings-file) to start from | rename to `rsr200.conf` |
 
-All of them also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
+All of them except `rsr200_panel.exe` also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
 [Install for OnAir](#install-for-onair), step 1). To build them yourself, see
 the sections below.
 
@@ -134,6 +138,10 @@ with a live level meter and "Find null". A Receiver tab shows temperature,
 GPS, clock, sample rate, packets and the program's log, has the other settings,
 the profiles of `rsr200.conf` and diagnostics. Two layouts: a window (collapses
 to one line) and a strip across the screen in three sizes.
+
+![The control panel as a strip across the screen](docs/images/panel-strip.png)
+
+<p align="center"><img src="docs/images/panel-receiver.png" width="300" alt="Receiver tab: temperature, GPS, clock, rates, packets and the program's log"></p>
 
 The driver and `rsr200_tcp` both serve it, the same page, from memory:
 

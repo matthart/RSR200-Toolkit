@@ -41,7 +41,11 @@ FetchContent_Declare(webview
     GIT_SHALLOW FALSE)
 FetchContent_MakeAvailable(webview)
 
-add_executable(rsr200_panel WIN32 main.cpp)
+if(WIN32)
+    add_executable(rsr200_panel WIN32 main.cpp rsr200_panel.rc) # rc: the antenna icon
+else()
+    add_executable(rsr200_panel main.cpp)
+endif()
 target_link_libraries(rsr200_panel PRIVATE webview::core)
 if(WIN32)
     target_link_libraries(rsr200_panel PRIVATE ws2_32 shell32)

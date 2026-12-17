@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RSR200 control panel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E %3Crect x='2' y='2' width='60' height='60' rx='14' fill='%2315191f' stroke='%232b323c' stroke-width='2'/%3E %3Cg fill='none' stroke='%23f2a93b' stroke-linecap='round' stroke-linejoin='round'%3E %3Cpath d='M24.2 14.2a11 11 0 0 0 0 15.6M39.8 14.2a11 11 0 0 1 0 15.6' stroke-width='3.5'/%3E %3Cpath d='M18.5 8.5a19 19 0 0 0 0 27M45.5 8.5a19 19 0 0 1 0 27' stroke-width='3.5' opacity='.55'/%3E %3Cpath d='M32 26v28M24 55l8-15 8 15' stroke-width='4'/%3E %3C/g%3E %3Ccircle cx='32' cy='22' r='4.5' fill='%23f2a93b'/%3E %3C/svg%3E">
 <!--
   RSR200 control panel: one page for both hosts, the SoapySDR driver (OnAir,
   SDRangel, FoxSDR ...) and rsr200_tcp. It talks to the control port over the
@@ -33,6 +34,13 @@ body.fit .app{border:0;border-radius:0}
 .app.window{width:400px;max-width:100%}
 body.fit .app.window{width:100%}
 .app.strip{width:100%;min-width:720px}
+body.fit .app.strip{min-width:0}
+body.fit{overflow-x:hidden}
+.btn,.pill,.tab,.chip{white-space:nowrap}
+.strip .head>*{flex-shrink:0}
+.strip .head .strip-head{flex-shrink:1}
+@media (max-width:1060px){.strip .head .sub{display:none}}
+@media (max-width:960px){.strip .head .strip-head{display:none}.strip .pbar-label{display:none}}
 .head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--head)}
 .strip .head{padding:0 8px 0 14px;min-height:44px;gap:12px;border-bottom:0}
 .dot{width:10px;height:10px;border-radius:5px;flex-shrink:0;background:#6b7480}
@@ -118,7 +126,7 @@ fieldset:disabled .pad{cursor:not-allowed}
 .lvls svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .strip-head{font:12px var(--mono);flex-grow:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lockline{padding:8px 14px;background:#33270f;color:#f5c46b;font-size:12px}
-.compact{display:flex;align-items:center;gap:18px;padding:10px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.compact{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
 .compact .lbl{font-size:11px;color:var(--dim);margin-right:4px}
 .step{min-width:32px;height:32px;padding:0 6px;border-radius:8px;border:1px solid var(--line2);background:var(--well);font:14px var(--mono)}
 .strip .body{border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start}
@@ -175,8 +183,24 @@ function command(line, done) { pending.push(done || null); send(line); }
 function set(pairs, done) {
   if (conn !== 'external') { toast(hostTitle() + ' is in control: the panel only shows the values.'); return; }
   const items = Object.entries(pairs);
-  if (items.length === 1) command('set ' + items[0][0] + '=' + items[0][1], done);
-  else command('set ' + items.map(([k, v]) => k + '=' + v).join(' '), done);
+  // Show the new value at once; the receiver's answer follows within a few ms
+  // (and a refused value is read back, so the panel never shows a wrong one).
+  const shown = [];
+  for (const [k, v] of items) {
+    if (/^profile|^packets_reset$/.test(k)) continue;
+    if (k === 'antenna') {
+      if (v === 'HF2') Object.assign(K, { input2: 'hf2', dsp_mode: 'separate' });
+      else { K.input1 = v === 'VHF' ? 'vhf' : 'hf1'; if (K.dsp_mode === 'separate') Object.assign(K, { dsp_mode: 'parallel', input2: 'ch1' }); }
+      shown.push('antenna', 'input1', 'input2', 'dsp_mode');
+    } else { K[k] = String(v); shown.push(k); }
+  }
+  const after = (ok, text) => {
+    if (!ok && shown.length) command('get ' + shown.filter((k) => k !== 'antenna' || has('antenna')).join(' '));
+    if (done) done(ok, text);
+  };
+  if (items.length === 1) command('set ' + items[0][0] + '=' + items[0][1], after);
+  else command('set ' + items.map(([k, v]) => k + '=' + v).join(' '), after);
+  scheduleRender();
 }
 
 let renderTimer = 0, firstState = false;
@@ -321,7 +345,7 @@ function profileBar(cls) {
   const names = K.profiles ? K.profiles.split('|') : [];
   const cur = K.profile || '';
   const dirty = K.profile_dirty === 'true';
-  return '<div class="' + cls + '"><label for="prof" class="dim" style="font-size:11px">Profile</label>'
+  return '<div class="' + cls + '"><label for="prof" class="dim pbar-label" style="font-size:11px">Profile</label>'
     + '<select id="prof" data-change="profile" ' + (locked() ? 'disabled' : '') + '>'
     + (cur ? '' : '<option value="" selected>(none)</option>')
     + names.map((n) => '<option value="' + esc(n) + '"' + (n.toLowerCase() === cur.toLowerCase() ? ' selected' : '') + '>' + esc(n) + '</option>').join('')
@@ -583,7 +607,7 @@ function stripView() {
 }
 
 // ---------------------------------------------------------------- render
-let pipWin = null;
+let pipWin = null, lastHtml = '';
 function doc() { return pipWin ? pipWin.document : document; }
 function render() {
   const d = doc(), root = d.getElementById('root');
@@ -595,7 +619,10 @@ function render() {
   if (focusId && a.tagName === 'INPUT' && a.type === 'range' && a.dataset.busy) return;
   const sc = d.getElementById('scroll'), scrollTop = sc ? sc.scrollTop : 0;
   const lg = d.getElementById('log'), logEnd = !lg || lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 4;
-  root.innerHTML = ui.view === 'strip' ? stripView() : windowView();
+  const html = ui.view === 'strip' ? stripView() : windowView();
+  if (html === lastHtml && root.firstChild) return; // nothing visible changed: keep the DOM as it is
+  lastHtml = html;
+  root.innerHTML = html;
   const sc2 = d.getElementById('scroll'); if (sc2) sc2.scrollTop = scrollTop;
   const lg2 = d.getElementById('log'); if (lg2 && logEnd) lg2.scrollTop = lg2.scrollHeight;
   if (focusId) { const f = d.getElementById(focusId); if (f) f.focus(); }
@@ -807,18 +834,31 @@ const NATIVE = typeof window.rsr200NativeResize === 'function';
 const APPWIN = !NATIVE && window.toolbar && window.toolbar.visible === false; // msedge --app=...
 function fitMode() { return NATIVE || APPWIN || !!pipWin; }
 function pinned() { return NATIVE ? !!ui.onTop : !!pipWin; }
-let lastFit = '';
+let lastFit = '', fitAt = 0, fitCheck = 0, fitScale = { x: 1, y: 1 };
 function fitWindow() {
   if (!fitMode()) return;
   const d = doc(), w = d.defaultView, app = d.querySelector('.app');
   if (!app) return;
-  const width = ui.view === 'window' ? 400 : Math.max(720, ui.stripWidth || 1100);
+  const width = ui.view === 'window' ? 400 : Math.min(Math.max(600, ui.stripWidth || 1100), ((w.screen && w.screen.availWidth) || 1400) - 20);
   const height = Math.min(Math.ceil(app.getBoundingClientRect().height), ((w.screen && w.screen.availHeight) || 900) - 60);
   const key = width + 'x' + height;
   if (key === lastFit) return;
   lastFit = key;
-  if (NATIVE && !pipWin) window.rsr200NativeResize(width, height);
-  else { try { w.resizeBy(width - w.innerWidth, height - w.innerHeight); } catch (e) {} }
+  fitAt = Date.now();
+  if (NATIVE && !pipWin) {
+    // The app sizes in its own units; if the page ends up a different size
+    // (display scaling), it learns the ratio and corrects once.
+    const sx = fitScale.x, sy = fitScale.y;
+    window.rsr200NativeResize(Math.round(width * sx), Math.round(height * sy));
+    clearTimeout(fitCheck);
+    fitCheck = setTimeout(() => {
+      const iw = window.innerWidth, ih = window.innerHeight;
+      if (iw > 100 && ih > 30 && (Math.abs(iw - width) > 2 || Math.abs(ih - height) > 2)) {
+        fitScale = { x: sx * width / iw, y: sy * height / ih };
+        lastFit = ''; fitWindow();
+      }
+    }, 250);
+  } else { try { w.resizeBy(width - w.innerWidth, height - w.innerHeight); } catch (e) {} }
 }
 
 // ---------------------------------------------------------------- stay on top
@@ -844,9 +884,9 @@ async function togglePip() {
     w.document.body.className = 'fit';
     w.document.body.innerHTML = '<div id="root"></div><div id="toast" class="toast hidden" role="status"></div>';
     bindEvents(w.document);
-    pipWin = w;
+    pipWin = w; lastHtml = '';
     document.getElementById('root').innerHTML = '<div class="app window" style="padding:16px;gap:10px"><b>The panel is in its stay-on-top window.</b><button class="btn" data-act="pin">Bring it back here</button></div>';
-    w.addEventListener('pagehide', () => { pipWin = null; lastFit = ''; render(); });
+    w.addEventListener('pagehide', () => { pipWin = null; lastFit = ''; lastHtml = ''; render(); });
     render();
   } catch (e) { toast('Could not open the stay-on-top window: ' + e.message); }
 }
@@ -872,7 +912,7 @@ if (NATIVE || APPWIN) document.body.classList.add('fit');
 if (NATIVE && ui.onTop) window.rsr200NativeOnTop(true);
 window.addEventListener('resize', () => {
   if (!fitMode()) return;
-  if (ui.view === 'strip' && window.innerWidth >= 720) ui.stripWidth = window.innerWidth; // the user made the strip wider or narrower
+  if (ui.view === 'strip' && window.innerWidth >= 600 && Date.now() - fitAt > 600) ui.stripWidth = window.innerWidth; // the user made the strip wider or narrower
   lastFit = '';
 });
 if (new URLSearchParams(location.search).get('view') === 'strip') ui.view = 'strip';
