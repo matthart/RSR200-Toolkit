@@ -1,4 +1,5 @@
-// Run-time loader for FTDI's D3XX library (FTD3XXWU.dll or FTD3XX.dll).
+// Run-time loader for FTDI's D3XX library (FTD3XXWU.dll or FTD3XX.dll on
+// Windows, libftd3xx.so on Linux).
 //
 // The RSR200 uses an FTDI FT601Q USB 3.0 FIFO bridge. FTDI ships two Windows
 // drivers: the newer WinUSB based one (FTD3XXWU.dll, recommended by Reuter for
@@ -18,9 +19,9 @@
 #endif
 #include <windows.h>
 #else
-// Lets the protocol code be compiled and unit tested off Windows.
+// The types of FTDI's D3XX for Linux (WinTypes.h): ULONG and DWORD are 32 bit.
 typedef void *HANDLE;
-typedef unsigned long ULONG, *PULONG, DWORD, *LPDWORD;
+typedef unsigned int ULONG, *PULONG, DWORD, *LPDWORD;
 typedef unsigned char UCHAR, *PUCHAR, BOOLEAN;
 typedef int BOOL;
 typedef void *PVOID;
@@ -81,6 +82,8 @@ public:
     typedef FT_STATUS(WINAPI *SetPipeTimeout_t)(FT_HANDLE, UCHAR, ULONG);
     typedef FT_STATUS(WINAPI *CreateDeviceInfoList_t)(LPDWORD);
     typedef FT_STATUS(WINAPI *GetDeviceInfoList_t)(DeviceInfoNode *, LPDWORD);
+    // Linux: FT_ReadPipeEx/FT_WritePipeEx(handle, FIFO index, buffer, length, done, timeout ms)
+    typedef FT_STATUS(WINAPI *PipeTimeout_t)(FT_HANDLE, UCHAR, PUCHAR, ULONG, PULONG, DWORD);
 
     Create_t Create = nullptr;
     Close_t Close = nullptr;
@@ -95,9 +98,12 @@ public:
     SetPipeTimeout_t SetPipeTimeout = nullptr;
     CreateDeviceInfoList_t CreateDeviceInfoList = nullptr;
     GetDeviceInfoList_t GetDeviceInfoList = nullptr;
+    PipeTimeout_t ReadPipeEx = nullptr;  // Linux only
+    PipeTimeout_t WritePipeEx = nullptr; // Linux only
 
     // Loads the library once per process. `preferred` is a file name or path
-    // (device argument ftdi_dll); empty tries FTD3XXWU.dll, then FTD3XX.dll.
+    // (device argument ftdi_dll); empty tries FTD3XXWU.dll, then FTD3XX.dll
+    // (Linux: libftd3xx.so on the library path, then next to the program).
     // Returns nullptr and fills `error` if no usable library was found.
     static Library *get(const std::string &preferred, std::string &error);
 

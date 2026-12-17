@@ -83,7 +83,8 @@ public:
     std::string readSetting(const std::string &key) const;
 
     // Sensors: temperature, gps_correction, overload, auto_att_active,
-    // lost_packets, dropped_packets. Empty while there is no valid value.
+    // lost_packets, dropped_packets, level (power of the delivered I/Q in
+    // dBFS, averaged over about 64k samples). Empty while there is no valid value.
     std::string readSensor(const std::string &key) const;
 
     // Stream
@@ -155,6 +156,7 @@ private:
     PacketStatus _status;
     bool _haveStatus = false;
     std::atomic<uint64_t> _packets{0}, _lostPackets{0}, _droppedPackets{0};
+    std::atomic<double> _levelPower{-1.0}; // mean i^2 + q^2 of the samples read; < 0 = none yet
 
     std::mutex _replyMutex;
     std::condition_variable _replyCond;

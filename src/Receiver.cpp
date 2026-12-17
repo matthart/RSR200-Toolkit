@@ -417,6 +417,7 @@ void Receiver::activate()
         _slotOffset = 0;
         _overflowPending = false;
     }
+    _levelPower = -1.0;
     _streaming = true;
 }
 
@@ -440,6 +441,7 @@ int Receiver::read(void *outBuf, size_t numElems, Format format, long timeoutUs)
     const bool cf32 = (format == Format::CF32);
     const bool swapIQ = _iqSwap.load();
     size_t done = 0;
+    double power = 0; // sum of i^2 + q^2, full scale 1.0, for the level sensor
     while (done < numElems && _ringCount > 0) {
         Slot &s = _ring[_ringHead];
         const size_t per = s.layout.samplesPerPacket();
@@ -451,6 +453,7 @@ int Receiver::read(void *outBuf, size_t numElems, Format format, long timeoutUs)
             int32_t i, q;
             readIQ(s.iq, s.layout, _slotOffset + k, c, i, q);
             if (swapIQ) std::swap(i, q);
+            power += (double(i) * i + double(q) * q) * double(scale) * double(scale);
             if (cf32) {
                 float *out = static_cast<float *>(outBuf) + 2 * (done + k);
                 out[0] = float(i) * scale;
@@ -469,6 +472,12 @@ int Receiver::read(void *outBuf, size_t numElems, Format format, long timeoutUs)
             _ringHead = (_ringHead + 1) % _ring.size();
             _ringCount--;
         }
+    }
+    if (done > 0) {
+        // Average over about 64k samples (30 ms at 2 MSps), whatever the block size
+        const double mean = power / double(done), w = std::min(1.0, double(done) / 65536.0);
+        const double old = _levelPower.load();
+        _levelPower = old < 0 ? mean : old + (mean - old) * w;
     }
     return int(done);
 }
@@ -603,6 +612,11 @@ std::string Receiver::readSensor(const std::string &key) const
 {
     if (key == "lost_packets") return std::to_string(_lostPackets.load());
     if (key == "dropped_packets") return std::to_string(_droppedPackets.load());
+    if (key == "level") {
+        const double p = _levelPower.load();
+        if (p < 0 || !_streaming) return "";
+        return fmt("%.1f", p > 1e-15 ? 10.0 * std::log10(p) : -150.0);
+    }
     bool gpsControl;
     {
         std::lock_guard<std::mutex> lock(_cfgMutex);

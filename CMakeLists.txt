@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(SoapyRSR200 VERSION 1.1.1 LANGUAGES CXX)
+project(SoapyRSR200 VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,6 +29,9 @@ SOAPY_SDR_MODULE_UTIL(
         src/FTD3XXLoader.cpp
         src/ConfigFile.cpp
 )
+if(NOT WIN32)
+    target_link_libraries(rsr200Support PRIVATE ${CMAKE_DL_LIBS}) # dlopen of libftd3xx.so
+endif()
 # File name of the module, so that each program's build says what it is for
 # (rsr200_onair, rsr200_sdrangel, rsr200_foxsdr). SoapySDR loads every DLL in
 # its module folder, whatever its name.
@@ -45,12 +48,12 @@ if(RSR200_BUILD_TESTS)
     target_include_directories(test_rsr200 PRIVATE ${SoapySDR_INCLUDE_DIRS})
     target_link_libraries(test_rsr200 ${SoapySDR_LIBRARIES})
     find_package(Threads REQUIRED)
-    target_link_libraries(test_rsr200 Threads::Threads)
+    target_link_libraries(test_rsr200 Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME rsr200 COMMAND test_rsr200)
     # rsr200_tcp (tools/rsr200_tcp) against the simulated receiver
-    add_executable(test_rsr200_tcp tests/test_rsr200_tcp.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp)
+    add_executable(test_rsr200_tcp tests/test_rsr200_tcp.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp src/ControlServer.cpp)
     target_include_directories(test_rsr200_tcp PRIVATE src)
-    target_link_libraries(test_rsr200_tcp Threads::Threads)
+    target_link_libraries(test_rsr200_tcp Threads::Threads ${CMAKE_DL_LIBS})
     if(WIN32)
         target_link_libraries(test_rsr200_tcp ws2_32)
     endif()

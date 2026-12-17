@@ -1,5 +1,6 @@
 # rsr200_tcp: the RSR200 as an rtl_tcp server (for welle.io and other rtl_tcp
-# clients). Needs no SoapySDR, only a C++14 compiler.
+# clients) with a control port for the panel. Needs no SoapySDR, only a C++14
+# compiler. Windows (MSVC or MinGW) and Linux.
 #
 #   cmake -S tools/rsr200_tcp -B build-tcp
 #   cmake --build build-tcp --config Release
@@ -19,12 +20,16 @@ add_executable(rsr200_tcp
     ${RSR200_SRC}/UsbTransport.cpp
     ${RSR200_SRC}/FTD3XXLoader.cpp
     ${RSR200_SRC}/ConfigFile.cpp
+    ${RSR200_SRC}/ControlServer.cpp
 )
 target_include_directories(rsr200_tcp PRIVATE "${RSR200_SRC}")
 find_package(Threads REQUIRED)
 target_link_libraries(rsr200_tcp Threads::Threads)
 if(WIN32)
     target_link_libraries(rsr200_tcp ws2_32)
+else()
+    target_link_libraries(rsr200_tcp ${CMAKE_DL_LIBS}) # dlopen of libftd3xx.so
+    install(TARGETS rsr200_tcp RUNTIME DESTINATION bin)
 endif()
 if(MSVC)
     # One exe without the Visual C++ runtime DLLs.

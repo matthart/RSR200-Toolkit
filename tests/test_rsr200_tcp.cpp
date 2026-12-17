@@ -61,17 +61,170 @@ static void testResampler()
     if (maxErr >= 1e-3) std::printf("resampler error %g\n", maxErr);
 }
 
+static socket_t connectTo(int port)
+{
+    for (int i = 0; i < 100; i++) {
+        socket_t t = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in addr;
+        std::memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(uint16_t(port));
+        ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        if (::connect(t, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0) return t;
+        CLOSESOCK(t);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return BAD_SOCKET;
+}
+
+static void sendText(socket_t s, const std::string &t) { sendAll(s, reinterpret_cast<const uint8_t *>(t.data()), t.size()); }
+
+// Reads lines until one starts with `until` (returned) or 3 s pass ("" then).
+// Every line read is appended to `seen`.
+static std::string readUntil(socket_t s, const std::string &until, std::string *seen = nullptr)
+{
+    std::string line;
+    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < end) {
+        fd_set set;
+        FD_ZERO(&set);
+        FD_SET(s, &set);
+        timeval tv = {0, 100000};
+        if (::select(int(s + 1), &set, nullptr, nullptr, &tv) <= 0) continue;
+        char ch;
+        if (::recv(s, &ch, 1, 0) != 1) return "";
+        if (ch != '\n') { line += ch; continue; }
+        if (seen) *seen += line + "\n";
+        if (line.compare(0, until.size(), until) == 0) return line;
+        line.clear();
+    }
+    return "";
+}
+
+// Reads one WebSocket text frame (server frames are not masked).
+static std::string wsRead(socket_t s)
+{
+    uint8_t h[2];
+    if (!recvAll(s, h, 2)) return "";
+    size_t n = h[1] & 0x7F;
+    if (n == 126) {
+        uint8_t e[2];
+        recvAll(s, e, 2);
+        n = size_t(e[0]) << 8 | e[1];
+    }
+    std::string p(n, '\0');
+    if (n) recvAll(s, reinterpret_cast<uint8_t *>(&p[0]), n);
+    return p;
+}
+
+static void wsSend(socket_t s, const std::string &text)
+{
+    std::string f(1, char(0x81));
+    f += char(0x80 | text.size()); // < 126 bytes in the tests
+    const uint8_t mask[4] = {0x12, 0x34, 0x56, 0x78};
+    f.append(reinterpret_cast<const char *>(mask), 4);
+    for (size_t i = 0; i < text.size(); i++) f += char(text[i] ^ mask[i % 4]);
+    sendText(s, f);
+}
+
+static std::string httpGet(int port, const std::string &request)
+{
+    socket_t s = connectTo(port);
+    sendText(s, request);
+    std::string r;
+    char buf[4096];
+    int got;
+    while ((got = ::recv(s, buf, sizeof(buf), 0)) > 0) r.append(buf, size_t(got));
+    CLOSESOCK(s);
+    return r;
+}
+
+static void testControlPort(int cport)
+{
+    CHECK(base64(sha1("abc")) == "qZk+NkcGgWq6PiVxeFDCbJzQ2J0=");
+
+    // Raw text client: greeting, state, set, error, push to a second client
+    socket_t a = connectTo(cport), b = connectTo(cport);
+    CHECK(a != BAD_SOCKET && b != BAD_SOCKET);
+    std::string greet = readUntil(a, "RSR200 ");
+    CHECK(greet.compare(0, 27, "RSR200 1 host=rsr200_tcp ve") == 0);
+    std::string seen;
+    CHECK(readUntil(a, "state serial=", &seen) == "state serial=0023" || seen.find("state serial=") != std::string::npos);
+    CHECK(!readUntil(b, "RSR200 ").empty());
+    sendText(a, "get control antenna link\n");
+    CHECK(readUntil(a, "state control=") == "state control=external");
+    CHECK(readUntil(a, "state antenna=") == "state antenna=VHF"); // 178 MHz from the rtl_tcp test
+    CHECK(readUntil(a, "state link=") == "state link=usb");
+    CHECK(readUntil(a, "ok") == "ok");
+
+    sendText(a, "set antenna=HF2 rla4_dir2=90\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    CHECK(readUntil(b, "state antenna=HF2") == "state antenna=HF2"); // pushed to the other client
+    CHECK(readUntil(b, "state auto_input=false") == "state auto_input=false");
+    {
+        std::lock_guard<std::mutex> lock(gFake->m);
+        CHECK((gFake->switches & SW_ADC2_HF2) != 0);
+    }
+    sendText(a, "set control=host\n");
+    CHECK(readUntil(a, "error").find("read-only") != std::string::npos);
+    sendText(a, "set gain1=abc\n");
+    CHECK(readUntil(a, "error").compare(0, 12, "error gain1:") == 0);
+    sendText(a, "set frequency=1000000\n");
+    CHECK(readUntil(a, "error") == "error frequency: not writable");
+    sendText(a, "get level\n");
+    std::string level = readUntil(a, "state level=");
+    CHECK(level.size() > 12 && level.find('.') != std::string::npos); // dBFS while streaming
+    sendText(a, "set antenna=HF1 auto_input=true\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    CLOSESOCK(a);
+    CLOSESOCK(b);
+
+    // HTTP: the built-in page; another site's name is refused
+    std::string page = httpGet(cport, "GET / HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(cport) + "\r\n\r\n");
+    CHECK(page.compare(0, 15, "HTTP/1.1 200 OK") == 0 && page.find("RSR200 control") != std::string::npos);
+    std::string evil = httpGet(cport, "GET / HTTP/1.1\r\nHost: evil.example:" + std::to_string(cport) + "\r\n\r\n");
+    CHECK(evil.compare(0, 12, "HTTP/1.1 403") == 0);
+    std::string missing = httpGet(cport, "GET /../secret HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    CHECK(missing.compare(0, 12, "HTTP/1.1 404") == 0);
+    std::string wsEvil = httpGet(cport, "GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: http://evil.example\r\n\r\n");
+    CHECK(wsEvil.compare(0, 12, "HTTP/1.1 403") == 0);
+
+    // WebSocket: handshake as in RFC 6455 1.3, then the same lines
+    socket_t w = connectTo(cport);
+    sendText(w, "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(cport) + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: http://127.0.0.1:" + std::to_string(cport) + "\r\n\r\n");
+    std::string hs;
+    while (hs.find("\r\n\r\n") == std::string::npos) {
+        char ch;
+        if (::recv(w, &ch, 1, 0) != 1) break;
+        hs += ch;
+    }
+    CHECK(hs.compare(0, 12, "HTTP/1.1 101") == 0 && hs.find("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") != std::string::npos);
+    if (hs.compare(0, 12, "HTTP/1.1 101") != 0) std::printf("handshake: %s\n", hs.c_str());
+    CHECK(wsRead(w).compare(0, 9, "RSR200 1 ") == 0);
+    wsSend(w, "set dsp_mode=diversity div_phase=45");
+    std::string f;
+    for (int i = 0; i < 200 && f != "ok" && f.compare(0, 5, "error") != 0; i++) f = wsRead(w);
+    CHECK(f == "ok");
+    {
+        std::lock_guard<std::mutex> lock(gFake->m);
+        CHECK(gFake->dspMode != 1 && gFake->mixPhase != 0);
+    }
+    CLOSESOCK(w);
+}
+
 int main()
 {
     testResampler();
     const int port = 41234;
     std::thread server([&]() {
         std::string p = std::to_string(port);
-        char a0[] = "rsr200_tcp", a1[] = "-p", a3[] = "config=none";
+        char a0[] = "rsr200_tcp", a1[] = "-p", a3[] = "config=none", a4[] = "control_port=41235";
         std::vector<char> a2(p.begin(), p.end());
         a2.push_back(0);
-        char *argv[] = {a0, a1, a2.data(), a3, nullptr};
-        rsr200_tcp_main(4, argv);
+        char *argv[] = {a0, a1, a2.data(), a3, a4, nullptr};
+        rsr200_tcp_main(5, argv);
     });
     server.detach();
 
@@ -118,6 +271,8 @@ int main()
     uint8_t lo = 255, hi = 0;
     for (uint8_t v : data) { lo = std::min(lo, v); hi = std::max(hi, v); }
     CHECK(hi > lo);
+
+    testControlPort(41235);
 
     // Back to HF: input HF1
     sendCmd(s, 0x01, 6070000);

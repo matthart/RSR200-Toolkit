@@ -445,13 +445,25 @@ as it is.
 250 MHz on the VHF input. With the ADC clock of 131.1 MHz for 2.048 MSps, these
 frequencies lie in the 3rd and 4th Nyquist zone; the driver handles that.
 
-**No direct control of the RSR200's parameters.** The rtl_tcp protocol only
-knows frequency, sample rate and the gain of an RTL-SDR dongle. A program that
-uses the rtl_tcp server therefore cannot set the ATT directly (its gain is only
-mapped onto the ATT roughly, see below), nor the antenna, antenna power, RLA4
-direction, VHF preamp, ADC combining or diversity. Set these in the
-[settings file](#settings-file) (a section per program) or on the command line
-of `rsr200_tcp.exe`; they apply when the server starts.
+**The RSR200's own parameters: through the control port.** The rtl_tcp
+protocol only knows frequency, sample rate and the gain of an RTL-SDR dongle, so
+the rtl_tcp program itself cannot set the antenna, antenna power, RLA4
+direction, VHF preamp, ADC combining or diversity (its gain is only mapped onto
+the ATT roughly, see below). `rsr200_tcp` is therefore a **hub**: it holds the
+USB connection, serves the I/Q stream to the rtl_tcp program, and opens a
+**control port** next to it (127.0.0.1:55590) where any number of control tools
+connect at the same time and change these settings while the stream runs:
+
+* the RSR200 control panel, or any browser: open <http://127.0.0.1:55590/>
+  (without the panel installed, a small built-in page with antenna, RLA4
+  direction and diversity controls);
+* scripts, over a plain TCP text protocol (`ncat 127.0.0.1 55590`, then
+  `set antenna=HF2`).
+
+The protocol is in [docs/control-protocol.md](docs/control-protocol.md); the
+driver's control port inside OnAir speaks the same one. The start values still
+come from the [settings file](#settings-file) (a section per program) and the
+command line.
 
 What it does:
 
@@ -469,7 +481,12 @@ What it does:
 * Further settings as `key=value` on the command line (as in the device string,
   e.g. `vhf_preamp=true`, `ftdi_dll=C:\RSR200\FTD3XXWU.dll`), or in the
   [settings file](#settings-file). Without `input1` the input follows the
-  frequency (HF1 below 66 MHz, else VHF).
+  frequency (HF1 below 66 MHz, else VHF), until a control tool picks an input
+  or diversity (`auto_input=true` on the control port switches it back on).
+* Control port: `control_port=<port>` (default 55590, `off` = none),
+  `control_address=<address>` (default 127.0.0.1; `0.0.0.0` lets other
+  computers in, without a password), `panel_dir=<folder>` with the panel's web
+  files.
 
 ### One section per rtl_tcp program
 
@@ -515,14 +532,39 @@ in `build-all.example.json`, where `FTD3XXWU.dll` already is). With `-WelleIo` i
 `start-welle-io.cmd` there, which starts the server in its own window and then
 welle.io. `build-all.cmd` does the same with `RtlTcp` and `WelleIo` set.
 
+### Build on Linux
+
+`rsr200_tcp` runs on Linux too, with FTDI's **D3XX for Linux** library
+(`libftd3xx.so`, from ftdichip.com, *Drivers > D3XX*). It is loaded at run
+time, so it is not needed for building. Needs a C++14 compiler and CMake:
+
+```sh
+tools/rsr200_tcp/build-linux.sh            # builds tools/rsr200_tcp/out/rsr200_tcp
+sudo tools/rsr200_tcp/build-linux.sh --install   # also /usr/local/bin and the udev rule
+```
+
+Then, once:
+
+1. Copy `libftd3xx.so` from FTDI's package to `/usr/local/lib` and run
+   `sudo ldconfig` (or put it next to `rsr200_tcp`, or pass
+   `ftdi_dll=/path/libftd3xx.so`).
+2. The udev rule `60-rsr200.rules` (installed by `--install`) lets the logged-in
+   user open the RSR200 without root. Replug the RSR200 afterwards. It covers
+   FTDI's FT601 IDs (`0403:601e`, `0403:601f`); `lsusb` shows the RSR200's.
+3. `rsr200_tcp -a 127.0.0.1 -p 1234` - the settings file is
+   `~/.config/SoapyRSR200/rsr200.conf`.
+
 ### Use
 
 1. Close the other programs that use the RSR200.
 2. Run `start-welle-io.cmd` (or start `rsr200_tcp.exe` yourself).
 3. In welle.io, once: **Settings > Hardware**, choose **rtl_tcp**, address
    `127.0.0.1`, port `1234`. Then scan or pick a channel.
+4. For antenna, direction or diversity: open <http://127.0.0.1:55590/> or the
+   control panel.
 
-The server window logs the frequency, gain and sample rate the client sets.
+The server window logs the frequency, gain and sample rate the client sets, and
+every change made through the control port.
 
 ## Test without OnAir
 

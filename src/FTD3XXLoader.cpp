@@ -4,6 +4,12 @@
 #include <mutex>
 #include <map>
 
+#ifndef _WIN32
+#include <dlfcn.h>
+#include <limits.h>
+#include <unistd.h>
+#endif
+
 namespace ftd3xx {
 
 const char *statusName(FT_STATUS s)
@@ -72,10 +78,49 @@ bool Library::load(const std::string &name, std::string &error)
 
 #else
 
+template <typename T>
+static bool bind(void *m, T &fn, const char *name, std::string &missing)
+{
+    fn = reinterpret_cast<T>(dlsym(m, name));
+    if (fn == nullptr) missing += std::string(missing.empty() ? "" : ", ") + name;
+    return fn != nullptr;
+}
+
 bool Library::load(const std::string &name, std::string &error)
 {
-    error += name + ": the RSR200 module needs Windows (FTDI D3XX). ";
-    return false;
+    void *m = dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (m == nullptr) {
+        const char *e = dlerror();
+        error += std::string(e ? e : (name + ": not found").c_str()) + ". ";
+        return false;
+    }
+    std::string missing;
+    bind(m, Create, "FT_Create", missing);
+    bind(m, Close, "FT_Close", missing);
+    bind(m, ReadPipeEx, "FT_ReadPipeEx", missing);
+    bind(m, WritePipeEx, "FT_WritePipeEx", missing);
+    bind(m, AbortPipe, "FT_AbortPipe", missing);
+    bind(m, CreateDeviceInfoList, "FT_CreateDeviceInfoList", missing);
+    bind(m, GetDeviceInfoList, "FT_GetDeviceInfoList", missing);
+    if (!missing.empty()) {
+        error += name + ": missing " + missing + ". ";
+        dlclose(m);
+        return false;
+    }
+    _path = name;
+    _module = m;
+    return true;
+}
+
+// Folder of the running program, with a trailing slash, or "".
+static std::string programDir()
+{
+    char buf[PATH_MAX] = {0};
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n <= 0) return "";
+    std::string p(buf, size_t(n));
+    size_t slash = p.find_last_of('/');
+    return slash == std::string::npos ? "" : p.substr(0, slash + 1);
 }
 
 #endif
@@ -92,7 +137,11 @@ Library *Library::get(const std::string &preferred, std::string &error)
     auto lib = new Library();
     bool ok = false;
     if (!preferred.empty()) ok = lib->load(preferred, error);
+#ifdef _WIN32
     else ok = lib->load("FTD3XXWU.dll", error) || lib->load("FTD3XX.dll", error);
+#else
+    else ok = lib->load("libftd3xx.so", error) || lib->load(programDir() + "libftd3xx.so", error);
+#endif
     if (!ok) {
         delete lib;
         return nullptr; // not cached: a later call may find a newly installed DLL

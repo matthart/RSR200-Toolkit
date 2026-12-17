@@ -3,6 +3,24 @@
 Versions follow [Semantic Versioning](https://semver.org). The version is set in
 `CMakeLists.txt` (`project(... VERSION ...)`) and `src/Version.hpp`.
 
+## 1.2.0 - 2026-12-17
+
+* `rsr200_tcp` is a hub: next to the rtl_tcp client, any number of control
+  tools connect to its **control port** (127.0.0.1:55590) and change antenna,
+  antenna power, RLA4 direction, diversity, ATT and VHF preamp while the stream
+  runs. Text lines over TCP for scripts; HTTP on the same port serves the
+  control panel (`panel_dir=`) or a built-in page, and a WebSocket at `/ws`
+  carries the same lines. Protocol: `docs/control-protocol.md`; the code
+  (`src/ControlServer.cpp`) is shared with the driver.
+  New settings: `control_port`, `control_address`, `panel_dir`.
+* `rsr200_tcp` runs on **Linux** with FTDI's D3XX for Linux (`libftd3xx.so`,
+  loaded at run time): `tools/rsr200_tcp/build-linux.sh`, udev rule
+  `60-rsr200.rules`. The SoapySDR driver uses the same USB code. Not yet tried
+  on a real RSR200 under Linux.
+* New sensor `level`: power of the delivered I/Q in dBFS.
+* Once a control tool picks the input or diversity, `rsr200_tcp` no longer
+  switches HF1/VHF by frequency (`auto_input=true` turns that back on).
+
 ## 1.1.1 - 2026-12-16
 
 * FoxSDR script: no longer sets the user's `SOAPY_SDR_PLUGIN_PATH`, which made

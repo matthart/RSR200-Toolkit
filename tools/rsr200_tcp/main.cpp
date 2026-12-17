@@ -12,8 +12,14 @@
 //   The settings file rsr200.conf is read too: the section [rsr200_tcp], or
 //   [name] with section=name (one per client program).
 //
+// Hub: next to the rtl_tcp client, any number of control tools (the RSR200
+// control panel, a browser, scripts) connect to the control port, 55590 by
+// default, and switch antenna, direction or diversity while the stream runs.
+// Protocol: docs/control-protocol.md. Windows and Linux.
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ConfigFile.hpp"
+#include "ControlServer.hpp"
 #include "Receiver.hpp"
 #include "Transport.hpp"
 #include "Version.hpp"
@@ -22,6 +28,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -104,6 +111,9 @@ void usage()
                  "  key=value: device arguments and settings as in the SoapyRSR200 README,\n"
                  "  e.g. ant1=rla4 vhf_preamp=true ftdi_dll=C:\\RSR200\\FTD3XXWU.dll\n"
                  "  digital_gain=<dB> fixes the digital gain (default: automatic).\n"
+                 "  control_port=<port> for the control panel (default 55590, off = none),\n"
+                 "  control_address=<address> (default 127.0.0.1), panel_dir=<folder> with\n"
+                 "  the panel's web files (default: the built-in page).\n"
                  "  section=<name> reads [name] of rsr200.conf (default [rsr200_tcp]),\n"
                  "  so each rtl_tcp program can have its own settings.\n"
                  "  config=<file> names the settings file (default: RSR200_CONFIG).\n",
@@ -171,6 +181,15 @@ void putBe32(uint8_t *p, uint32_t v)
 
 } // namespace
 
+// What the rtl_tcp session and the control port share.
+struct Shared {
+    std::atomic<bool> autoInput{true};      // HF1 below 66 MHz, VHF above
+    std::atomic<bool> autoGain{true};       // digital gain set by the AGC
+    std::atomic<double> digitalGainDb{30.0};
+    std::mutex clientMutex;
+    std::string client;                     // address of the rtl_tcp client, "" = none
+};
+
 // Changes the sample rate by a small factor. The ADC clock can be set in
 // 0.1 MHz steps only, so 2.048 MSps comes out as 2.04844 MSps (131.1 MHz / 64).
 // DAB decoders want the exact rate. Cubic (Catmull-Rom) interpolation of the
@@ -222,14 +241,7 @@ private:
 // One client connection: applies its commands to the receiver.
 class Session {
 public:
-    Session(Receiver &rx, const Args &args) : _rx(rx), _fixedInput(!argOf(args, "input1").empty() || !argOf(args, "antenna").empty())
-    {
-        std::string dg = argOf(args, "digital_gain");
-        if (!dg.empty()) {
-            _autoGain = false;
-            _digitalGainDb = std::atof(dg.c_str());
-        }
-    }
+    Session(Receiver &rx, Shared &shared) : _rx(rx), _shared(shared) {}
 
     // Handles one 5-byte command.
     void command(uint8_t cmd, uint32_t param)
@@ -267,7 +279,7 @@ public:
     void toU8(const float *in, size_t samples, std::vector<uint8_t> &out)
     {
         out.resize(samples * 2);
-        float g = float(std::pow(10.0, _digitalGainDb.load() / 20.0) * 127.0);
+        float g = float(std::pow(10.0, _shared.digitalGainDb.load() / 20.0) * 127.0);
         double power = 0;
         for (size_t i = 0; i < samples * 2; i++) {
             float v = in[i] * g;
@@ -275,14 +287,14 @@ public:
             long q = std::lround(v + 127.5f);
             out[i] = uint8_t(std::min(255L, std::max(0L, q)));
         }
-        if (_autoGain && samples > 0) {
+        if (_shared.autoGain && samples > 0) {
             // Keep the RMS at about 1/5 of full scale: room for OFDM peaks,
             // well above the 8-bit noise floor. Slow, at most 1 dB per block.
             double rms = std::sqrt(power / double(samples * 2)) / 127.0;
             if (rms > 0) {
                 double errDb = 20 * std::log10(0.2 / rms);
                 double step = std::max(-1.0, std::min(1.0, errDb * 0.1));
-                _digitalGainDb = std::max(-10.0, std::min(80.0, _digitalGainDb.load() + step));
+                _shared.digitalGainDb = std::max(-10.0, std::min(80.0, _shared.digitalGainDb.load() + step));
             }
         }
     }
@@ -300,7 +312,7 @@ public:
 private:
     void setFrequency(double hz)
     {
-        if (!_fixedInput) {
+        if (_shared.autoInput && _rx.antenna() != "HF2") {
             bool vhf = hz >= VHF_FROM_HZ;
             if (vhf != (_rx.readSetting("input1") == "vhf")) {
                 _rx.writeSetting("input1", vhf ? "vhf" : "hf1");
@@ -320,10 +332,52 @@ private:
     }
 
     Receiver &_rx;
-    bool _fixedInput;
-    bool _autoGain = true;
-    std::atomic<double> _digitalGainDb{30.0};
+    Shared &_shared;
 };
+
+// The control port's view of rsr200_tcp: the receiver's keys plus
+// auto_input, digital_gain and client.
+ControlServer::Host controlHost(Receiver &rx, Shared &shared)
+{
+    ControlServer::Host h;
+    h.name = "rsr200_tcp";
+    h.state = [&rx, &shared]() {
+        Args s = receiverControlState(rx);
+        s["control"] = "external"; // rsr200_tcp has no GUI of its own: the panel is in charge
+        s["auto_input"] = shared.autoInput ? "true" : "false";
+        char b[32];
+        std::snprintf(b, sizeof(b), "%.1f", shared.digitalGainDb.load());
+        s["digital_gain"] = shared.autoGain ? "auto" : b;
+        s["digital_gain_db"] = b;
+        std::lock_guard<std::mutex> lock(shared.clientMutex);
+        s["client"] = shared.client;
+        return s;
+    };
+    h.set = [&rx, &shared](const std::string &key, const std::string &value) -> std::string {
+        if (key == "auto_input") {
+            if (value != "true" && value != "false") return "true or false";
+            shared.autoInput = value == "true";
+            return "";
+        }
+        if (key == "digital_gain") {
+            if (value == "auto") {
+                shared.autoGain = true;
+                return "";
+            }
+            char *end = nullptr;
+            double v = std::strtod(value.c_str(), &end);
+            if (end == value.c_str() || *end) return "auto or dB";
+            shared.autoGain = false;
+            shared.digitalGainDb = std::max(-10.0, std::min(80.0, v));
+            return "";
+        }
+        std::string e = receiverControlSet(rx, key, value);
+        // The panel chose the input: no more switching by frequency.
+        if (e.empty() && (key == "antenna" || key == "input1" || key == "input2" || key == "dsp_mode")) shared.autoInput = false;
+        return e;
+    };
+    return h;
+}
 
 int main(int argc, char **argv)
 {
@@ -355,7 +409,18 @@ int main(int argc, char **argv)
         logLine("ERROR: WSAStartup failed");
         return 1;
     }
+#else
+    std::signal(SIGPIPE, SIG_IGN); // a client that goes away must not end the server
 #endif
+    Shared shared;
+    shared.autoInput = argOf(args, "input1").empty() && argOf(args, "antenna").empty();
+    {
+        std::string dg = argOf(args, "digital_gain");
+        if (!dg.empty() && dg != "auto") {
+            shared.autoGain = false;
+            shared.digitalGainDb = std::atof(dg.c_str());
+        }
+    }
 
     std::unique_ptr<Receiver> rx;
     try {
@@ -367,6 +432,25 @@ int main(int argc, char **argv)
         return 1;
     }
     logLine("RSR200 serial %04u, firmware %s", unsigned(rx->serial()), rx->firmwareText().c_str());
+
+    // Control port for the panel and other tools, next to the rtl_tcp client
+    std::unique_ptr<ControlServer> control;
+    const std::string cport = argOf(args, "control_port");
+    if (cport != "off" && cport != "0" && cport != "false") {
+        int p = cport.empty() ? CONTROL_DEFAULT_PORT : std::atoi(cport.c_str());
+        std::string caddr = argOf(args, "control_address");
+        if (caddr.empty()) caddr = "127.0.0.1";
+        control.reset(new ControlServer(controlHost(*rx, shared), receiverLog));
+        control->setWebRoot(argOf(args, "panel_dir"));
+        std::string err;
+        if (control->start(caddr, p, err)) {
+            logLine("control port %s:%d - open http://%s:%d/ for the control panel", caddr.c_str(), control->port(),
+                    caddr == "0.0.0.0" ? "127.0.0.1" : caddr.c_str(), control->port());
+        } else {
+            logLine("WARNING: control port: %s; running without it", err.c_str());
+            control.reset();
+        }
+    }
 
     socket_t listener = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (listener == BAD_SOCKET) {
@@ -402,7 +486,11 @@ int main(int argc, char **argv)
         uint8_t header[12] = {'R', 'T', 'L', '0'};
         putBe32(header + 4, TUNER_R820T);
         putBe32(header + 8, R820T_GAIN_COUNT);
-        Session session(*rx, args);
+        {
+            std::lock_guard<std::mutex> lock(shared.clientMutex);
+            shared.client = peerText;
+        }
+        Session session(*rx, shared);
         session.setRate(2.048e6);
         std::atomic<bool> alive{sendAll(client, header, sizeof(header))};
 
@@ -445,6 +533,10 @@ int main(int argc, char **argv)
 #endif
         CLOSESOCK(client);
         commands.join();
+        {
+            std::lock_guard<std::mutex> lock(shared.clientMutex);
+            shared.client.clear();
+        }
         logLine("client %s disconnected", peerText);
     }
 }
