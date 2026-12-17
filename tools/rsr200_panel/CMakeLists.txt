@@ -36,8 +36,9 @@ set(WEBVIEW_WEBKITGTK_API "4.1" CACHE STRING "")
 
 include(FetchContent)
 FetchContent_Declare(webview
-    URL https://github.com/webview/webview/archive/refs/tags/0.12.0.tar.gz
-    URL_HASH SHA256=bed0a592eb3a63e0454e66e8f0ae81a568cca800a893f61cc8161c26dd9e6219)
+    GIT_REPOSITORY https://github.com/webview/webview.git
+    GIT_TAG 3ab4b5d722438fc8a13e6ca830c5e2372d19a01d # 0.12.0
+    GIT_SHALLOW FALSE)
 FetchContent_MakeAvailable(webview)
 
 add_executable(rsr200_panel WIN32 main.cpp)
