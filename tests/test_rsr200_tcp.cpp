@@ -169,6 +169,8 @@ static void testControlPort(int cport)
     CHECK(readUntil(a, "error").find("read-only") != std::string::npos);
     sendText(a, "set gain1=abc\n");
     CHECK(readUntil(a, "error").compare(0, 12, "error gain1:") == 0);
+    sendText(a, "set frequency=1 000 000\n"); // one pair: the value is the rest of the line
+    CHECK(readUntil(a, "error") == "error frequency: not writable");
     sendText(a, "set frequency=1000000\n");
     CHECK(readUntil(a, "error") == "error frequency: not writable");
     sendText(a, "get level\n");

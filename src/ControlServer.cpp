@@ -536,6 +536,12 @@ void ControlServer::handleLine(Client &c, const std::string &raw)
     cmd = lower(cmd);
     std::vector<std::string> words;
     for (std::string w; in >> w;) words.push_back(w);
+    // "set key=value with spaces": one pair takes the rest of the line, so
+    // names such as profile names may contain spaces.
+    if (cmd == "set" && words.size() > 1 && words[1].find('=') == std::string::npos) {
+        std::string rest = trim(line.substr(line.find(words[0])));
+        words.assign(1, rest);
+    }
 
     if (cmd == "get") {
         Args s;

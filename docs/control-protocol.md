@@ -65,7 +65,9 @@ valid value right now".
 | `help` | `info ...`, then `ok` |
 | `quit` | closes the connection |
 
-Values contain no spaces. Unknown commands get `error unknown command ...`.
+With several pairs, values contain no spaces. With one pair whose value has
+spaces (`set profile=Evening DX`), the value is the rest of the line; a
+`state` line's value is always the rest of the line. Unknown commands get `error unknown command ...`.
 
 ### Who is in control
 
