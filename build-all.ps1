@@ -39,6 +39,28 @@ function Get-Setting([string]$name, [string]$default = "") {
 }
 function Wanted([string]$name) { return ($Only.Count -eq 0) -or ($Only -contains $name) }
 
+# FTDI's FTD3XXWU.dll (64 bit) cannot come with this project: FTDI's licence
+# does not allow passing it on, so you download it yourself.
+$ftdiDll = Get-Setting "FtdiDll"
+if (-not $ftdiDll -and (Get-Setting "Settings")) { $ftdiDll = Join-Path (Get-Setting "Settings") "FTD3XXWU.dll" }
+$ftdiMissing = [bool]($ftdiDll -and -not (Test-Path $ftdiDll))
+function Show-FtdiNote {
+    Write-Host ""
+    Write-Host "!!!!!!!! FTD3XXWU.dll is missing !!!!!!!!" -ForegroundColor Yellow
+    Write-Host "Not found: $ftdiDll" -ForegroundColor Yellow
+    Write-Host "This file is FTDI's USB library and has to be provided by you (it cannot be" -ForegroundColor Yellow
+    Write-Host "included here). Without it no program can open the RSR200." -ForegroundColor Yellow
+    Write-Host "  1. Download the D3XX driver package for Windows from" -ForegroundColor Yellow
+    Write-Host "     https://ftdichip.com/drivers/d3xx-drivers/" -ForegroundColor Yellow
+    Write-Host "  2. Unpack it and copy FTD3XXWU.dll from its x64 folder to" -ForegroundColor Yellow
+    Write-Host "     $ftdiDll" -ForegroundColor Yellow
+    Write-Host "     (the 64-bit one; the FTD3XXWU.dll next to HDSDR / Reuter's ExtIO is 32 bit)." -ForegroundColor Yellow
+    Write-Host "  3. The builds do not need it, only the programs: copying the file is enough." -ForegroundColor Yellow
+    Write-Host ""
+}
+if ($ftdiMissing) { Show-FtdiNote }
+$ftdiForSteps = if ($ftdiMissing) { "" } else { $ftdiDll }
+
 $results = [ordered]@{}
 function Run-Step([string]$name, [scriptblock]$body) {
     Write-Host ""
@@ -56,7 +78,7 @@ function Run-Step([string]$name, [scriptblock]$body) {
 $settings = Get-Setting "Settings"
 if ($settings) {
     Run-Step "Settings" {
-        & (Join-Path $root "tools\setup-settings.ps1") -Folder $settings -FtdiDll (Get-Setting "FtdiDll")
+        & (Join-Path $root "tools\setup-settings.ps1") -Folder $settings -FtdiDll $ftdiForSteps
     }
 }
 
@@ -94,7 +116,7 @@ if ($sdrangel -and (Wanted "sdrangel")) {
 $foxsdr = Get-Setting "FoxSDR"
 if ($foxsdr -and (Wanted "foxsdr")) {
     Run-Step "FoxSDR" {
-        & (Join-Path $root "foxsdr\build-foxsdr-module.ps1") -FoxsdrInstall $foxsdr -FtdiDll (Get-Setting "FtdiDll") -SettingsFolder $settings
+        & (Join-Path $root "foxsdr\build-foxsdr-module.ps1") -FoxsdrInstall $foxsdr -FtdiDll $ftdiForSteps -SettingsFolder $settings
     }
 }
 
@@ -110,7 +132,7 @@ if ($sdrpp -and (Wanted "sdrpp")) {
 $rtltcp = Get-Setting "RtlTcp"
 if ($rtltcp -and (Wanted "rtltcp")) {
     Run-Step "rsr200_tcp" {
-        & (Join-Path $root "tools\rsr200_tcp\build-rsr200-tcp.ps1") -Install $rtltcp -FtdiDll (Get-Setting "FtdiDll") -WelleIo (Get-Setting "WelleIo")
+        & (Join-Path $root "tools\rsr200_tcp\build-rsr200-tcp.ps1") -Install $rtltcp -FtdiDll $ftdiForSteps -WelleIo (Get-Setting "WelleIo")
     }
 }
 
@@ -131,4 +153,5 @@ foreach ($k in $results.Keys) {
     if ($v -eq "OK") { Write-Host ("{0,-10} OK" -f $k) -ForegroundColor Green }
     else { Write-Host ("{0,-10} {1}" -f $k, $v) -ForegroundColor Red; $failed = $true }
 }
+if ($ftdiMissing) { Show-FtdiNote }
 if ($failed) { exit 1 }
