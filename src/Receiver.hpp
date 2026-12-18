@@ -141,6 +141,11 @@ private:
 
     LogFunction _log;
     std::unique_ptr<Transport> _transport;
+    // A relay, attenuator or mode change makes the ADCs report an overload for a
+    // moment; the overload sensors stay false until this time (steady ms).
+    std::atomic<long long> _ovQuietUntilMs{0};
+    void quietOverload();
+    bool overloadQuiet() const;
 
     // Settings, guarded by _cfgMutex
     mutable std::mutex _cfgMutex;

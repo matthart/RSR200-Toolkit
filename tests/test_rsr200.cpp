@@ -440,7 +440,9 @@ int main()
     CHECK(fake->switches == (SW_ADC1_VHF | SW_ADC2_CLK_INVERTED) && fake->dspMode == (DSP_SERIAL | DSP_UPPER_SIDEBAND));
     dev.writeSetting("dsp_mode", "parallel");
 
-    // Sensors
+    // Sensors; overload stays false for a moment after a change (relays, ATT)
+    CHECK(dev.readSensor("overload") == "false");
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
     CHECK(dev.readSensor("temperature") == "45");
     CHECK(dev.readSensor("overload") == "true");
     CHECK(std::fabs(std::stod(dev.readSensor("gps_correction")) - 3.0) < 1e-9);

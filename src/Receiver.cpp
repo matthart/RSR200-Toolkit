@@ -264,8 +264,21 @@ void Receiver::queryVersion()
     }
 }
 
+namespace {
+long long steadyMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+constexpr long long OVERLOAD_QUIET_MS = 600;
+} // namespace
+
+void Receiver::quietOverload() { _ovQuietUntilMs = steadyMs() + OVERLOAD_QUIET_MS; }
+bool Receiver::overloadQuiet() const { return steadyMs() < _ovQuietUntilMs.load(); }
+
 void Receiver::applyAdcClock()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     Reply r;
     const unsigned want = _adcClock10;
     const bool off = !_gpsControl;
@@ -295,6 +308,8 @@ Layout Receiver::layoutFor(unsigned decimExp, const std::string &bits) const
 
 void Receiver::applyDataTransfer()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     const Layout l = layoutFor(_decimExp, _bitsSetting);
     uint8_t dsp = DSP_PARALLEL;
     if (twoChannelPath()) dsp = DSP_SEPARATE; // ADCs independent, two channels sent (HF2 alone, or two receivers)
@@ -334,6 +349,8 @@ void Receiver::applyDataTransfer()
 
 void Receiver::applyMix()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     double m = (_dsp == Dsp::Diversity) ? _divMagnitude : 1.0;
     double ph = (_dsp == Dsp::Diversity) ? _divPhase : 0.0;
     const uint16_t mag = uint16_t(std::min(65535.0, std::max(0.0, std::round(m * 8192.0))));
@@ -346,6 +363,8 @@ void Receiver::applyMix()
 
 void Receiver::applyAntennaControl(unsigned unit)
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     if (_ant[unit] != AntCtrl::RLA4) return;
     // RLA4 direction: the step number itself is the UART word (ExtIO V2.25).
     const uint16_t v = uint16_t(_dirStep[unit]);
@@ -355,6 +374,8 @@ void Receiver::applyAntennaControl(unsigned unit)
 
 void Receiver::applySwitches()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     uint8_t sw = 0;
     if (_input1Vhf) sw |= SW_ADC1_VHF;
     if (_input2Hf2) sw |= SW_ADC2_HF2;
@@ -375,6 +396,8 @@ void Receiver::applySwitches()
 
 void Receiver::applyAttenuator()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     if (attLinked()) {
         // Both ADCs see the same input: bit 7 sets ADC2 to the same value.
         const uint16_t v = uint16_t(_att[0]);
@@ -388,6 +411,8 @@ void Receiver::applyAttenuator()
 
 void Receiver::applyAutoAtt()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     Reply r;
     // Hold time in ADC clocks, at most 2^24 - 1 (about 0.13 s at 125 MHz);
     // compensation gain = nominal 16 dB of the attenuator (4.7).
@@ -701,9 +726,10 @@ std::string Receiver::readSensor(const std::string &key) const
     if (!_haveStatus) return "";
     if (key == "temperature") return _status.autoAttActive ? "" : std::to_string(_status.temperatureC);
     if (key == "gps_correction") return _status.gpsValid ? std::to_string(_status.gpsRaw * (gpsControl ? 0.5 : 0.1)) : "";
-    if (key == "overload") return fromBool(_status.overload1 || _status.overload2);
-    if (key == "overload1") return fromBool(_status.overload1);
-    if (key == "overload2") return fromBool(_status.overload2);
+    const bool quiet = overloadQuiet();
+    if (key == "overload") return fromBool(!quiet && (_status.overload1 || _status.overload2));
+    if (key == "overload1") return fromBool(!quiet && _status.overload1);
+    if (key == "overload2") return fromBool(!quiet && _status.overload2);
     if (key == "auto_att_active") return fromBool(_status.autoAttActive);
     if (key == "gps_locked") return fromBool(_status.gpsValid);
     throw std::runtime_error("RSR200: sensor " + key + " unknown");
