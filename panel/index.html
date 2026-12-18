@@ -635,7 +635,8 @@ function rxProfiles() {
   const bands = {};
   (K.profile_bands ? K.profile_bands.split('|') : []).forEach((x) => { const e = x.lastIndexOf('='); if (e > 0) bands[x.slice(0, e).toLowerCase()] = x.slice(e + 1); });
   let h = '<div class="card"><span class="cap">Profiles (saved in rsr200.conf)</span>';
-  if (has('band_auto')) h += '<label class="check ctl">Band profiles load by themselves when ' + esc(hostTitle()) + ' tunes into their band<input type="checkbox" data-check="band_auto" ' + (K.band_auto !== 'false' ? 'checked' : '') + '></label>';
+  if (has('band_auto')) h += '<label class="check ctl">Band profiles load by themselves when ' + esc(hostTitle()) + ' tunes into their band<input type="checkbox" data-check="band_auto" ' + (K.band_auto !== 'false' ? 'checked' : '') + '></label>'
+    + (K.band_auto === 'false' && /=/.test(K.profile_bands || '') ? '<span class="note bad">Off for ' + esc(hostTitle()) + ': the bands below are ignored until you tick this.</span>' : '');
   if (!names.length) h += '<span class="note">No profiles yet. Set the receiver up, give it a name below and save it.</span>';
   names.forEach((n, i) => {
     h += '<div class="prow">';
