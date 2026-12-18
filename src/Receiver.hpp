@@ -48,7 +48,15 @@ public:
     uint32_t serial() const { return _serial; }
     uint32_t firmware() const { return _firmware; }   // e.g. 0x0225
     std::string firmwareText() const;                 // "2.25"
-    std::string connection() const { return _transport->describe(); }
+    std::string connection() const
+    {
+        std::lock_guard<std::mutex> lock(_transportMutex);
+        return _transport->describe();
+    }
+    // Moves to another link (USB <-> LAN) while running: closes the old one,
+    // starts the new one and sends every setting again. Throws when the new
+    // link delivers nothing; the receiver is then on the new, silent link.
+    void replaceTransport(std::unique_ptr<Transport> transport);
 
     // What is received: "HF1", "VHF" (channel 1) or "HF2" (channel 2 alone).
     // HF1/VHF set channel 1's input; HF2 sets channel 2 to HF2 and dsp_mode to separate.
@@ -141,6 +149,7 @@ private:
 
     LogFunction _log;
     std::unique_ptr<Transport> _transport;
+    mutable std::mutex _transportMutex; // swapping _transport against describe()
     // A relay, attenuator or mode change makes the ADCs report an overload for a
     // moment; the overload sensors stay false until this time (steady ms).
     std::atomic<long long> _ovQuietUntilMs{0};

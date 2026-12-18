@@ -118,6 +118,53 @@ Receiver::Receiver(std::unique_ptr<Transport> transport, const Args &args, LogFu
     if (!arg("gain").empty()) setGain(std::stod(arg("gain")));
 }
 
+void Receiver::replaceTransport(std::unique_ptr<Transport> transport)
+{
+    std::lock_guard<std::mutex> lock(_cfgMutex);
+    std::unique_ptr<Transport> old;
+    _transport->stop();
+    {
+        std::lock_guard<std::mutex> tl(_transportMutex);
+        old = std::move(_transport);
+        _transport = std::move(transport);
+    }
+    old.reset(); // closes the old link (LAN: Stream Stop, then the socket)
+    _haveCommandNumber = false;
+    {
+        std::lock_guard<std::mutex> rl(_ringMutex);
+        _ringHead = _ringCount = 0;
+        _slotOffset = 0;
+        _discardPackets = PACKETS_TO_SKIP_AFTER_CHANGE;
+    }
+    const uint64_t before = _packets.load();
+    _transport->start([this](const uint8_t *p) { onPacket(p); },
+                      [this](const std::string &w) { logf(LOG_WARNING, "RSR200: %s", w.c_str()); });
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    bool sentStart = false;
+    while (_packets.load() == before) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            if (sentStart || _transport->interfaceId() != IF_USB)
+                throw std::runtime_error("RSR200: no data on " + _transport->describe());
+            // Back from LAN, USB may be stopped: start it (4.1)
+            send(cmdStreamStartUsb(nextNumber()));
+            sentStart = true;
+            deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    logf(LOG_INFO, "RSR200: now on %s", _transport->describe().c_str());
+    queryVersion();
+    applyAdcClock();
+    applySwitches();
+    applyDataTransfer();
+    applyAttenuator();
+    applyAutoAtt();
+    applyAntennaControl(0);
+    applyAntennaControl(1);
+    if (_dsp == Dsp::Diversity || _dsp == Dsp::Separate) applyMix();
+    applyFrequency();
+}
+
 Receiver::~Receiver()
 {
     // USB streaming is left running: Stream Stop would close the RSR200's

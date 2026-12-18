@@ -102,6 +102,7 @@ private:
     std::atomic<bool> _changed{false};
 
     // Profiles, guarded by _stateMutex
+    void saveLan(const std::string &value);
     std::string _activeProfile;
     std::string _bandProfile; // the band profile loaded by autoBand, "" outside every band
     Args _profileSnapshot; // the profile's keys as the host reported them after loading or saving
@@ -116,6 +117,10 @@ private:
 Args receiverControlState(Receiver &rx);
 // Writes one of the writable keys to the Receiver; "" or the error.
 std::string receiverControlSet(Receiver &rx, const std::string &key, const std::string &value);
+// Moves the Receiver to LAN (lan = "<ip>[:port]") or USB (lan = "off" or "usb")
+// while it runs: the "lan" key of the control port. openArgs: the arguments the
+// receiver was opened with (serial, usb_index, ftdi_dll). "" or the error.
+std::string receiverRelink(Receiver &rx, const std::string &lan, Args openArgs);
 // Writable keys (antenna, input1, ...), as receiverControlSet takes them.
 const std::vector<std::string> &receiverControlKeys();
 // What a profile saves of a Receiver, in the order it is applied.

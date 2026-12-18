@@ -103,6 +103,7 @@ Writable (as in the driver's settings, see README):
 | `gps_control` | `true`: GPS disciplines the clock |
 | `bits` | `auto`, `16`, `24` on USB |
 | `iq_swap` | `true`, `false` |
+| `lan` | `off` (USB) or the RSR200's address, `<ip>[:port]`: moves the running receiver to that link and saves `lan` in the program's section of rsr200.conf. Takes a few seconds; on failure the receiver stays where it was and the error says so |
 | `packets_reset` | any value: sets `packets`, `packets_lost`, `packets_dropped` back to 0 (write-only) |
 
 Read-only:

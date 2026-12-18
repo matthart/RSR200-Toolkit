@@ -74,6 +74,8 @@ void SoapyRSR200::receiverLog(LogLevel level, const std::string &msg)
 // (default 127.0.0.1), panel_dir=<folder> with the panel's web files.
 void SoapyRSR200::startControl(const SoapySDR::Kwargs &args, const ConfigFile *cfg)
 {
+    for (const char *k : {"serial", "usb_index", "ftdi_dll"})
+        if (args.count(k)) _openArgs[k] = args.at(k);
     const std::string cport = argOf(args, "control_port");
     if (cport == "off" || cport == "0" || cport == "false" || cport == "none") return;
     const int port = cport.empty() ? CONTROL_DEFAULT_PORT : std::atoi(cport.c_str());
@@ -96,7 +98,10 @@ void SoapyRSR200::startControl(const SoapySDR::Kwargs &args, const ConfigFile *c
         return s;
     };
     // The server only calls this while control=external.
-    h.set = [this](const std::string &key, const std::string &value) { return receiverControlSet(_rx, key, value); };
+    h.set = [this](const std::string &key, const std::string &value) {
+        if (key == "lan") return receiverRelink(_rx, value, _openArgs);
+        return receiverControlSet(_rx, key, value);
+    };
 
     _control.reset(new ControlServer(std::move(h), soapyLog));
     _control->setWebRoot(argOf(args, "panel_dir"));

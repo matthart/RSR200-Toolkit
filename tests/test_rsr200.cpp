@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ConfigFile.hpp"
+#include "ControlServer.hpp"
 #include "SoapyRSR200.hpp"
 
 #include <SoapySDR/Errors.hpp>
@@ -378,6 +379,23 @@ static void testLan()
     CHECK(dev.readSensor("lost_packets") == "128");
     dev.deactivateStream(st, 0, 0);
     dev.closeStream(st);
+
+    // Moving a running receiver from USB to LAN and back (the panel's USB / LAN choice)
+    {
+        FakeLanRSR200 lan2;
+        auto usbOwned = std::unique_ptr<FakeRSR200>(new FakeRSR200());
+        Receiver rx(std::move(usbOwned), {{"frequency", "3600000"}, {"ant1", "rla4"}, {"rla4_dir1", "90"}}, [](LogLevel, const std::string &) {});
+        CHECK(rx.connection() == "simulated RSR200");
+        CHECK(receiverRelink(rx, "127.0.0.1:" + std::to_string(lan2.port), {}) == "");
+        CHECK(rx.connection().find("LAN 127.0.0.1") == 0);
+        CHECK(lan2.usb.lo == 3600000 && lan2.usb.antCtrl1 == 116 && lan2.lastLan(CMD_DATA_TRANSFER)[5] == IF_LAN);
+        CHECK(receiverControlState(rx)["lan"] == "127.0.0.1:" + std::to_string(lan2.port));
+        rx.setFrequency(7.1e6);
+        CHECK(lan2.usb.lo == 7100000);
+        const std::string e = receiverRelink(rx, "off", {}); // no USB here: stays on LAN and says so
+        CHECK(e.find("still on LAN") != std::string::npos);
+        CHECK(rx.connection().find("LAN") == 0);
+    }
 
     // Two channels 16 bit: size 15
     dev.setAntenna(SOAPY_SDR_RX, 0, "HF2");

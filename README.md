@@ -138,14 +138,17 @@ CH1 and CH2 side by side.
 The RSR200's LAN port (TCP 55557, one client at a time) works instead of USB:
 add `lan=192.168.1.10` (the RSR200's address; `lan=on` means that default
 address, `lan=<ip>:<port>` another port) to the device string or to the
-program's section of the [settings file](#settings-file). No FTDI DLL is
-needed then. The RSR200 takes its address by DHCP during about 5 s after power
+program's section of the [settings file](#settings-file), or pick USB or LAN
+in the control panel (Receiver > Settings > Connection): it switches while the
+program runs and saves `lan` in that program's section for its next start. In
+SDR++ choose **RSR200 over LAN** in the device list and enter the address. No
+FTDI DLL is needed for LAN. The RSR200 takes its address by DHCP during about 5 s after power
 on, else it keeps its stored one (default 192.168.1.10).
 
 Gigabit Ethernet carries about 110 MB/s, so LAN reaches 15.6 MSps with 24-bit
 samples or 31 MSps with 16 bit (`bits=auto` picks 16 bit from 15.6 MSps on);
-faster rates need USB. The panel shows USB or LAN and the address. Tested
-against a simulated RSR200 only so far; UDP (port 55558) is not used.
+faster rates need USB. Tested against a simulated RSR200 only so far; UDP
+(port 55558) is not used.
 
 ### Antenna diversity
 

@@ -20,8 +20,10 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   (`port2`, default main port + 1). The panel's HF1+2 tab shows CH1 and CH2
   side by side with a level meter each.
 * **LAN** connection: `lan=<ip>[:port]` uses the RSR200's TCP port 55557
-  instead of USB (driver and `rsr200_server`; not yet in the SDR++ module).
-  Tested against a simulated RSR200 only.
+  instead of USB, in the driver, `rsr200_server` and the SDR++ module ("RSR200
+  over LAN" in its device list). The panel switches between USB and LAN while
+  the program runs (Receiver > Settings > Connection, key `lan`) and saves the
+  choice. Tested against a simulated RSR200 only.
 * **IQ recording** in `rsr200_server`: 16-bit WAV with HDSDR-style names, by
   hand or scheduled (start time and length), channel 1, 2 or both; panel
   Receiver > Record and a REC chip in the head (`record*` keys).

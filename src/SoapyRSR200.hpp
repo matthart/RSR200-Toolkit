@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -104,6 +105,7 @@ private:
     void receiverLog(rsr200::LogLevel level, const std::string &msg);
 
     std::atomic<bool> _external{false};                      // setting "control" = external
+    std::map<std::string, std::string> _openArgs;            // serial, usb_index, ftdi_dll: to move between USB and LAN
     std::atomic<rsr200::ControlServer *> _logTarget{nullptr}; // gets the receiver's log lines
     rsr200::Receiver _rx;
     rsr200::Format _format = rsr200::Format::CF32;

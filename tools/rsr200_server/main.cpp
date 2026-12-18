@@ -424,8 +424,11 @@ struct Client {
 
 // The control port's view of rsr200_server: the receiver's keys plus
 // auto_input, digital_gain, the clients and the recorder.
-ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &cfg)
+ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &cfg, const Args &args)
 {
+    Args openArgs;
+    for (const char *k : {"serial", "usb_index", "ftdi_dll"})
+        if (args.count(k)) openArgs[k] = args.at(k);
     ControlServer::Host h;
     h.name = "rsr200_server";
     h.configPath = cfg.path;
@@ -473,7 +476,8 @@ ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &
         s["record_error"] = r.error();
         return s;
     };
-    h.set = [&rx, &shared](const std::string &key, const std::string &value) -> std::string {
+    h.set = [&rx, &shared, openArgs](const std::string &key, const std::string &value) -> std::string {
+        if (key == "lan") return receiverRelink(rx, value, openArgs);
         if (key == "auto_input") {
             if (value != "true" && value != "false") return "true or false";
             shared.autoInput = value == "true";
@@ -770,7 +774,7 @@ int main(int argc, char **argv)
         int p = cport.empty() ? CONTROL_DEFAULT_PORT : std::atoi(cport.c_str());
         std::string caddr = argOf(args, "control_address");
         if (caddr.empty()) caddr = "127.0.0.1";
-        control.reset(new ControlServer(controlHost(*rx, shared, cfg), receiverLog));
+        control.reset(new ControlServer(controlHost(*rx, shared, cfg, args), receiverLog));
         control->setWebRoot(argOf(args, "panel_dir"));
         std::string err;
         if (control->start(caddr, p, err)) {

@@ -156,11 +156,40 @@ Args receiverControlState(Receiver &rx)
         s["link"] = "lan";
         std::string a = c.substr(4);
         s["address"] = a.substr(0, a.find_first_of(" :"));
+        const std::string hp = a.substr(0, a.find(' '));
+        s["lan"] = hp.size() > 6 && hp.compare(hp.size() - 6, 6, ":55557") == 0 ? hp.substr(0, hp.size() - 6) : hp;
     } else {
         s["link"] = "usb";
         s["address"] = "";
+        s["lan"] = "off";
     }
     return s;
+}
+
+std::string receiverRelink(Receiver &rx, const std::string &lan, Args openArgs)
+{
+    std::string v = lan;
+    for (auto &ch : v) ch = char(std::tolower(uint8_t(ch)));
+    const bool usb = v.empty() || v == "off" || v == "usb" || v == "false";
+    const std::string now = rx.connection();
+    if (usb && now.compare(0, 4, "LAN ") != 0) return ""; // already on USB
+    openArgs["lan"] = usb ? "off" : lan;
+    std::unique_ptr<Transport> t;
+    try {
+        t = openTransport(openArgs);
+    } catch (const std::exception &e) {
+        std::string m = e.what();
+        if (m.compare(0, 8, "RSR200: ") == 0) m = m.substr(8);
+        return m + " (still on " + now + ")";
+    }
+    try {
+        rx.replaceTransport(std::move(t));
+    } catch (const std::exception &e) {
+        std::string m = e.what();
+        if (m.compare(0, 8, "RSR200: ") == 0) m = m.substr(8);
+        return m;
+    }
+    return "";
 }
 
 std::string receiverControlSet(Receiver &rx, const std::string &key, const std::string &value)
@@ -500,6 +529,19 @@ std::string ControlServer::applyProfile(const std::string &name)
     return firstError;
 }
 
+// The link chosen in the panel goes into this program's section, so the next
+// start uses it too ("lan = off" for USB: a [*] line could name LAN).
+void ControlServer::saveLan(const std::string &value)
+{
+    if (_host.configPath.empty() || _host.section.empty()) return;
+    std::string v = value, low = value, text, err;
+    for (auto &ch : low) ch = char(std::tolower(uint8_t(ch)));
+    if (low.empty() || low == "usb" || low == "false") v = "off";
+    readConfigText(_host.configPath, text);
+    if (!writeConfigText(_host.configPath, setSectionKey(text, _host.section, "lan", v), err) && _log)
+        _log(LOG_WARNING, "control port: lan not saved in " + _host.configPath + ": " + err);
+}
+
 std::string ControlServer::setProfile(const std::string &key, const std::string &value, bool &handled)
 {
     handled = key == "profile" || key == "profile_save" || key == "profile_delete" || key == "profile_rename" ||
@@ -718,6 +760,7 @@ void ControlServer::handleLine(Client &c, const std::string &raw)
                         e = ex.what();
                     }
                     if (!e.empty()) { err = k + ": " + e; break; }
+                    if (k == "lan") saveLan(v);
                     if (_log) _log(LOG_INFO, "control port " + c.peer + ": " + k + "=" + v);
                 }
             }
