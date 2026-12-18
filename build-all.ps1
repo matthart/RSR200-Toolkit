@@ -40,13 +40,14 @@ function Get-Setting([string]$name, [string]$default = "") {
 function Wanted([string]$name) { return ($Only.Count -eq 0) -or ($Only -contains $name) }
 
 # FTDI's FTD3XXWU.dll (64 bit) cannot come with this project: FTDI's licence
-# does not allow passing it on, so you download it yourself.
+# does not allow passing it on, so you download it yourself. Without it
+# nothing can open the RSR200, so the script stops here before building.
 $ftdiDll = Get-Setting "FtdiDll"
 if (-not $ftdiDll -and (Get-Setting "Settings")) { $ftdiDll = Join-Path (Get-Setting "Settings") "FTD3XXWU.dll" }
 $ftdiMissing = [bool]($ftdiDll -and -not (Test-Path $ftdiDll))
 function Show-FtdiNote {
     Write-Host ""
-    Write-Host "!!!!!!!! FTD3XXWU.dll is missing !!!!!!!!" -ForegroundColor Yellow
+    Write-Host "ERROR: FTD3XXWU.dll is missing" -ForegroundColor Red
     Write-Host "Not found: $ftdiDll" -ForegroundColor Yellow
     Write-Host "This file is FTDI's USB library and has to be provided by you (it cannot be" -ForegroundColor Yellow
     Write-Host "included here). Without it no program can open the RSR200." -ForegroundColor Yellow
@@ -55,11 +56,16 @@ function Show-FtdiNote {
     Write-Host "  2. Unpack it and copy FTD3XXWU.dll from its x64 folder to" -ForegroundColor Yellow
     Write-Host "     $ftdiDll" -ForegroundColor Yellow
     Write-Host "     (the 64-bit one; the FTD3XXWU.dll next to HDSDR / Reuter's ExtIO is 32 bit)." -ForegroundColor Yellow
-    Write-Host "  3. The builds do not need it, only the programs: copying the file is enough." -ForegroundColor Yellow
+    Write-Host "  3. Run build-all again." -ForegroundColor Yellow
+    Write-Host "(Another place: set FtdiDll in build-all.json to the file's full path.)" -ForegroundColor Yellow
     Write-Host ""
 }
-if ($ftdiMissing) { Show-FtdiNote }
-$ftdiForSteps = if ($ftdiMissing) { "" } else { $ftdiDll }
+if ($ftdiMissing) {
+    Show-FtdiNote
+    Write-Host "Nothing was built." -ForegroundColor Red
+    exit 1
+}
+$ftdiForSteps = $ftdiDll
 
 $results = [ordered]@{}
 function Run-Step([string]$name, [scriptblock]$body) {
@@ -153,5 +159,4 @@ foreach ($k in $results.Keys) {
     if ($v -eq "OK") { Write-Host ("{0,-10} OK" -f $k) -ForegroundColor Green }
     else { Write-Host ("{0,-10} {1}" -f $k, $v) -ForegroundColor Red; $failed = $true }
 }
-if ($ftdiMissing) { Show-FtdiNote }
 if ($failed) { exit 1 }

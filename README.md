@@ -228,6 +228,12 @@ there, one program after the other, and prints a summary at the end:
    `rsr200.conf` there (or moves it from `%APPDATA%\SoapyRSR200`), writes
    `FtdiDll` into it, and sets the user environment variable `RSR200_CONFIG` to it.
 
+   Before it builds anything, the script checks that `FtdiDll` (by default
+   `FTD3XXWU.dll` in the `Settings` folder) exists. If it does not, it stops
+   and says where to download it: FTDI does not allow passing the file on, so
+   you get the 64-bit `FTD3XXWU.dll` yourself from
+   <https://ftdichip.com/drivers/d3xx-drivers/>.
+
 To build only some programs: `build-all.cmd -Only onair,sdrpp` (names: onair,
 sdrangel, foxsdr, sdrpp, rtltcp). The OnAir build runs `build-msys2.sh` in MSYS2's
 UCRT64 shell by itself; you do not need to open that shell.
