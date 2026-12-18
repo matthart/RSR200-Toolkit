@@ -55,6 +55,16 @@ body.fit{overflow-x:hidden}
 .banner{display:flex;flex-direction:column;gap:2px;padding:10px 12px;background:#1c2027}
 .banner.external{background:#123224}.banner.host{background:#33270f}
 .banner b{font-size:13px}.banner span{font-size:12px;color:var(--soft)}
+.alert{display:flex;flex-direction:column;gap:2px;padding:8px 12px;border-top:1px solid var(--line)}
+.alert b{font-size:13px}.alert span{font-size:12px;color:var(--soft)}.alert a{color:var(--acc)}
+.alert.warm{background:#3d2e0c}.alert.warm b{color:#f2b84b}
+.alert.hot{background:#4a1414}.alert.hot b{color:#ff8a80}
+.alert.info{background:#14263d}
+.app.al-warm{border-color:#c98a1a}.app.al-hot{border-color:#e0453a;box-shadow:0 0 0 2px #e0453a}
+.app.al-warm>.head{background:#2e250f}.app.al-hot>.head{background:#3d1212}
+.app.al-warm .dot{background:#f2b84b}.app.al-hot .dot{background:#ff5a4f;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.25}}
+.alert-chip{border:0;font-size:12px}.alert-chip.warm{background:#c98a1a;color:#111}.alert-chip.hot{background:#e0453a;color:#fff}.alert-chip.info{background:#2a4a75;color:#fff}
 .pbar{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line);background:var(--head)}
 .pbar select{flex-grow:1}
 .changed{font-size:11px;color:var(--acc)}
@@ -153,12 +163,14 @@ let ws = null, wsOpen = false;
 const logLines = [];
 const hist = { temp: [], gps: [], level: [] }; // samples every 10 s, last 30 min
 const counters = { ov1: 0, ov2: 0, aaOn: 0, aaAll: 0, pps: null, lastPackets: null, lastAt: 0 };
-const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'status', goal: 'cancel', onTop: false, stripWidth: 1100 }, loadPrefs());
+const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'status', goal: 'cancel', onTop: false, stripWidth: 1100,
+  tempWarm: 65, tempHot: 75, gpsWarn: true, updateCheck: true }, loadPrefs());
 ui.tab = null;           // set from the receiver on connect
 let lastRxTab = null, editing = null, renameText = '', newName = '', confirmDel = null, pad = null, sweep = null;
 
 function loadPrefs() { try { return JSON.parse(localStorage.getItem('rsr200-control') || '{}'); } catch (e) { return {}; } }
-function savePrefs() { try { localStorage.setItem('rsr200-control', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal, onTop: ui.onTop, stripWidth: ui.stripWidth })); } catch (e) {} }
+function savePrefs() { try { localStorage.setItem('rsr200-control', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal, onTop: ui.onTop, stripWidth: ui.stripWidth,
+  tempWarm: ui.tempWarm, tempHot: ui.tempHot, gpsWarn: ui.gpsWarn, updateCheck: ui.updateCheck })); } catch (e) {} }
 
 // ---------------------------------------------------------------- connection
 function wsUrl() {
@@ -307,6 +319,57 @@ const COMBOS = {
 const TABS = [['vhf', 'VHF', '66–250'], ['hf1', 'HF1', '0–66'], ['hf2', 'HF2', '0–66'], ['both', 'HF1+2', 'Combine'], ['rx', 'Receiver', 'Info']];
 const TABNAME = { vhf: 'VHF', hf1: 'HF1', hf2: 'HF2', both: 'HF1+2', rx: 'Receiver' };
 const SUPPLY = { off: 'no supply', '12v': '+12 V', rla4: 'RLA4' };
+
+// ---------------------------------------------------------------- warnings
+// Temperature (FPGA, thresholds in the Settings sub-tab), GPS clock correction
+// missing while GPS control is on (after a minute, so a fresh start can lock),
+// and a newer release on GitHub. The worst one colours the panel's head.
+let gpsBadSince = 0, update = null;
+function alerts() {
+  const out = [];
+  if (conn === 'offline') return out;
+  const t = K.temperature === '' || K.temperature === undefined ? null : num(K.temperature, NaN);
+  if (t !== null && isFinite(t)) {
+    if (t >= ui.tempHot) out.push({ lvl: 'hot', title: 'Receiver hot: ' + t.toFixed(0) + ' °C', text: 'Above ' + ui.tempHot + ' °C. Give the RSR200 air, or switch it off for a while.' });
+    else if (t >= ui.tempWarm) out.push({ lvl: 'warm', title: 'Receiver warm: ' + t.toFixed(0) + ' °C', text: 'Above ' + ui.tempWarm + ' °C (red from ' + ui.tempHot + ' °C).' });
+  }
+  const gpsBad = K.gps_control === 'true' && has('gps_locked') && K.gps_locked !== 'true';
+  if (!gpsBad) gpsBadSince = 0; else if (!gpsBadSince) gpsBadSince = Date.now();
+  if (ui.gpsWarn && gpsBad && Date.now() - gpsBadSince > 60000)
+    out.push({ lvl: 'warm', title: 'No GPS clock correction', text: 'The receiver gets no valid GPS value (−4096 Hz): check the GPS antenna. The clock runs free, so frequencies can be off by a few Hz.' });
+  if (update) out.push({ lvl: 'info', title: 'RSR200 ' + update.version + ' available', text: 'You run ' + update.current + '.', link: update.url });
+  return out;
+}
+function alertLevel() {
+  const a = alerts();
+  return a.some((x) => x.lvl === 'hot') ? 'hot' : a.some((x) => x.lvl === 'warm') ? 'warm' : '';
+}
+function alertsHtml() {
+  return alerts().map((a) => '<div class="alert ' + a.lvl + '" role="' + (a.lvl === 'info' ? 'status' : 'alert') + '"><b>' + esc(a.title) + '</b><span>' + esc(a.text)
+    + (a.link ? ' <a href="' + esc(a.link) + '" data-act="openUrl" data-v="' + esc(a.link) + '">Release notes and download</a>' : '') + '</span></div>').join('');
+}
+function verParts(v) { return String(v || '').replace(/^v/i, '').split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0); }
+function newer(a, b) { const x = verParts(a), y = verParts(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; }
+// Asks GitHub once at start and then once a day; it never downloads or installs anything.
+async function checkUpdate() {
+  if (!ui.updateCheck) { update = null; return; }
+  const current = K.driver_version || hostVersion;
+  if (!current) { setTimeout(checkUpdate, 15000); return; }
+  try {
+    const r = await fetch('https://api.github.com/repos/r0tw4n9/SoapyRSR200/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+    if (r.ok) {
+      const j = await r.json();
+      update = j.tag_name && newer(j.tag_name, current) ? { version: j.tag_name.replace(/^v/i, ''), current: current, url: j.html_url } : null;
+      render();
+    }
+  } catch (e) { /* offline: try again tomorrow */ }
+  setTimeout(checkUpdate, 24 * 3600 * 1000);
+}
+function openUrl(u) {
+  if (!/^https:\/\/github\.com\//.test(u)) return;
+  if (typeof window.rsr200NativeOpen === 'function') window.rsr200NativeOpen(u);
+  else window.open(u, '_blank', 'noopener');
+}
 
 function statusTitle() { return { external: 'Panel in control', host: hostTitle() + ' is in control', offline: 'Not connected' }[conn]; }
 function statusText() {
@@ -478,6 +541,11 @@ function rxSettings() {
     h += '<div class="card"><span class="cap">rsr200_server</span>' + chk('auto_input', 'Pick HF1 / VHF by the client\'s frequency (66 MHz)')
       + '<div class="row ctl"><label for="dgain" style="font-size:12px;flex-grow:1">Digital gain (8-bit output)</label><input id="dgain" type="text" value="' + esc(K.digital_gain || '') + '" style="width:80px" data-enter="dgainSet"><span class="dim" style="font-size:12px">dB</span><button class="small" data-act="dgainSet">Set</button><button class="small" data-act="set" data-k="digital_gain" data-v="auto">Auto</button></div></div>';
   }
+  h += '<div class="card"><span class="cap">Warnings (this panel)</span>'
+    + '<div class="row"><label for="twarm" style="font-size:12px;flex-grow:1">Temperature amber from</label><input id="twarm" type="text" value="' + ui.tempWarm + '" style="width:56px" data-enter="tempSet"><span class="dim" style="font-size:12px">°C</span></div>'
+    + '<div class="row"><label for="thot" style="font-size:12px;flex-grow:1">Temperature red from</label><input id="thot" type="text" value="' + ui.tempHot + '" style="width:56px" data-enter="tempSet"><span class="dim" style="font-size:12px">°C</span><button class="small" data-act="tempSet">Set</button></div>'
+    + '<label class="check">Warn when the GPS correction is missing<input type="checkbox" data-pref="gpsWarn" ' + (ui.gpsWarn ? 'checked' : '') + '></label>'
+    + '<label class="check">Look for a new version on GitHub (once a day, never installs)<input type="checkbox" data-pref="updateCheck" ' + (ui.updateCheck ? 'checked' : '') + '></label></div>';
   h += '<div class="card"><span class="cap">Connection</span><div class="drow" style="border:0;padding:0"><span>Link</span><span>' + (K.link === 'lan' ? 'LAN ' + esc(K.address) : 'USB 3') + '</span></div>'
     + '<span class="note">USB or LAN is chosen when ' + esc(hostTitle()) + ' opens the receiver (device arguments or rsr200.conf).</span></div>';
   return h;
@@ -555,11 +623,11 @@ function headButtons(stripMode) {
 }
 
 function windowView() {
-  let h = '<div class="app window ' + conn + '"><div class="head"><span class="dot ' + conn + '"></span><div class="title"><b>RSR200</b><span class="sub">' + esc(linkLabel()) + '</span></div>'
+  let h = '<div class="app window ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span><div class="title"><b>RSR200</b><span class="sub">' + esc(linkLabel()) + '</span></div>'
     + headButtons(false)
     + '<button class="icon" data-act="expand" aria-label="' + (ui.expanded ? 'Collapse to one line' : 'Expand') + '">' + (ui.expanded ? I.up : I.down) + '</button></div>';
-  if (!ui.expanded) return h + '<div class="summary">' + esc(summary()) + '</div></div>';
-  h += '<div class="banner ' + conn + '"><b>' + esc(statusTitle()) + '</b><span>' + esc(statusText()) + '</span></div>'
+  if (!ui.expanded) return h + '<div class="summary">' + esc(summary()) + '</div>' + alertsHtml() + '</div>';
+  h += '<div class="banner ' + conn + '"><b>' + esc(statusTitle()) + '</b><span>' + esc(statusText()) + '</span></div>' + alertsHtml()
     + '<fieldset class="body" ' + (locked() ? 'disabled' : '') + '>' + tabsRow() + tabBody() + '</fieldset>'
     + profileBar('pbar') + '</div>';
   return h;
@@ -594,8 +662,11 @@ function compactRow() {
 
 function stripView() {
   const ov = (n) => '<span class="chip' + (K['overload' + n] === 'true' ? ' on' : '') + '" title="ADC overload channel ' + n + '">OV' + n + '</span>';
-  let h = '<div class="app strip ' + conn + '"><div class="head"><span class="dot ' + conn + '"></span><b>RSR200</b><span class="sub" style="max-width:260px">' + esc(linkLabel()) + '</span>'
-    + '<span class="strip-head">' + esc(ui.level === 0 ? summary() : statusTitle()) + '</span>' + ov(1) + ov(2)
+  const al = alerts(), worst = al.find((x) => x.lvl === 'hot') || al.find((x) => x.lvl === 'warm') || al[0];
+  let h = '<div class="app strip ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span><b>RSR200</b><span class="sub" style="max-width:260px">' + esc(linkLabel()) + '</span>'
+    + '<span class="strip-head">' + esc(ui.level === 0 ? summary() : statusTitle()) + '</span>'
+    + (worst ? '<button class="chip alert-chip ' + worst.lvl + '" data-act="' + (worst.link ? 'openUrl' : 'none') + '" data-v="' + esc(worst.link || '') + '" title="' + esc(al.map((x) => x.title + ': ' + x.text).join('\n')) + '">' + esc(worst.title) + (al.length > 1 ? ' +' + (al.length - 1) : '') + '</button>' : '')
+    + ov(1) + ov(2)
     + profileBar('row')
     + '<div class="lvls" role="group" aria-label="Strip size">' + [[0, 'One line', 'M5 12h14'], [1, 'Compact', 'M5 9h14M5 15h14'], [2, 'Full', 'M5 6h14M5 12h14M5 18h14']].map(([n, a, d]) => '<button class="' + (ui.level === n ? 'on' : '') + '" data-act="level" data-v="' + n + '" aria-label="' + a + '" aria-pressed="' + (ui.level === n) + '" title="' + a + '">' + icon('<path d="' + d + '"/>') + '</button>').join('') + '</div>'
     + headButtons(true) + '</div>';
@@ -658,12 +729,13 @@ function sendMix(ph, b) { set({ div_phase: clampPhase(ph).toFixed(2), div_magnit
 function onClick(e) {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
+  if (el.tagName === 'A') e.preventDefault();
   doAct(el.dataset.act, el.dataset.v, Number(el.dataset.i), el);
 }
 function doAct(act, v, i, el) {
   const d = doc();
   const a = d.activeElement;
-  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet)$/.test(act)) a.blur();
+  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet|tempSet)$/.test(act)) a.blur();
   switch (act) {
     case 'tab':
       ui.tab = v;
@@ -721,6 +793,13 @@ function doAct(act, v, i, el) {
       if (f) f.blur(); set({ auto_att_hold: String(x) });
       break;
     }
+    case 'openUrl': openUrl(v); break;
+    case 'tempSet': {
+      const w = Number(String(d.getElementById('twarm').value).replace(',', '.')), x = Number(String(d.getElementById('thot').value).replace(',', '.'));
+      if (!(w >= 20 && x > w && x <= 125)) { toast('Amber below red, 20 to 125 °C'); break; }
+      ui.tempWarm = w; ui.tempHot = x; savePrefs(); toast('Warnings set', true);
+      break;
+    }
     case 'dgainSet': {
       const f = d.getElementById('dgain'), t = String(f && f.value).trim().replace(',', '.');
       if (t !== 'auto' && !isFinite(Number(t))) { toast('Digital gain: dB or auto'); break; }
@@ -733,6 +812,7 @@ function doAct(act, v, i, el) {
 
 function onChange(e) {
   const el = e.target;
+  if (el.dataset.pref) { ui[el.dataset.pref] = el.checked; savePrefs(); if (el.dataset.pref === 'updateCheck') checkUpdate(); render(); return; }
   if (el.dataset.check) { set({ [el.dataset.check]: el.checked ? 'true' : 'false' }); return; }
   if (el.dataset.change === 'profile') { if (el.value) loadProfile(el.value); return; }
   if (el.dataset.change) { set({ [el.dataset.change]: el.value }); return; }
@@ -918,6 +998,10 @@ window.addEventListener('resize', () => {
 if (new URLSearchParams(location.search).get('view') === 'strip') ui.view = 'strip';
 render();
 connect();
+setTimeout(checkUpdate, 5000);
+// ?test: a handle for the page tests (state and warnings), nothing else.
+if (new URLSearchParams(location.search).has('test'))
+  window.rsr200Test = { K, ui, render, setUpdate: (u) => { update = u; }, setGpsBadSince: (t) => { gpsBadSince = t; } };
 })();
 </script>
 </body>

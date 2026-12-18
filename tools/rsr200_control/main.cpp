@@ -23,6 +23,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #else
 #include <arpa/inet.h>
@@ -152,6 +153,20 @@ int main(int argc, char **argv)
             if (a.size() < 2) return "";
             const int width = std::atoi(a[0].c_str()), height = std::atoi(a[1].c_str());
             if (width >= 200 && height >= 40 && width <= 8000 && height <= 8000) w.set_size(width, height, WEBVIEW_HINT_NONE);
+            return "";
+        });
+        // window.rsr200NativeOpen(url): opens a GitHub page (the update notice) in the default browser.
+        w.bind("rsr200NativeOpen", [&](const std::string &req) -> std::string {
+            const auto a = callArgs(req);
+            if (a.empty() || a[0].compare(0, 19, "https://github.com/") != 0) return "";
+            for (char c : a[0])
+                if (c == '"' || c == '\'' || c == '\\' || c < ' ') return "";
+#ifdef _WIN32
+            ShellExecuteA(nullptr, "open", a[0].c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#else
+            const std::string cmd = "xdg-open '" + a[0] + "' >/dev/null 2>&1 &";
+            if (std::system(cmd.c_str()) != 0) std::fprintf(stderr, "rsr200_control: could not open %s\n", a[0].c_str());
+#endif
             return "";
         });
         w.bind("rsr200NativeOnTop", [&](const std::string &req) -> std::string {
