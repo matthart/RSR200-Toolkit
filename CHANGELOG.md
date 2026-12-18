@@ -11,6 +11,14 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   `C:\radio\RSR200\bin`, `config` and `modules` (build-all's `Root`). build-all
   moves an old single folder such as `C:\radio\RSR200_CONFIG` once by itself
   (`tools/migrate-install.ps1`). `-Only` names are now `server` and `control`.
+* **Band profiles:** a profile can have a frequency range (`band = 3.5-3.8`);
+  tuning the program into it loads the profile by itself while the panel is in
+  control (`profile_band`, `profile_bands`, `band_auto`, `band_profile`).
+* **Warnings** in the panel: the head turns amber, then red, when the receiver
+  gets warm or hot (65 / 75 °C, adjustable), and amber when GPS control is on
+  but the GPS correction is missing. **Update check:** the panel asks GitHub
+  once a day for a newer release and shows "X.Y.Z available" with a link; it
+  never downloads or installs anything (can be turned off).
 
 * **Control panel** (`panel/index.html`): a window or a strip next to the
   program for antenna, supply, RLA4 direction, ATT, the five combining modes

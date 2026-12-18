@@ -249,7 +249,7 @@ static void testControlProfiles()
     std::fclose(f);
     static std::mutex m;
     static Args st;
-    st = {{"ant1", "off"}, {"rla4_dir1", "10"}, {"gain1", "0"}};
+    st = {{"ant1", "off"}, {"rla4_dir1", "10"}, {"gain1", "0"}, {"frequency", "7000000"}};
     ControlServer::Host h;
     h.name = "test";
     h.state = [] { std::lock_guard<std::mutex> l(m); return st; };
@@ -303,6 +303,29 @@ static void testControlProfiles()
     CHECK(readUntil(a, "state profiles=") == "state profiles=Evening DX");
     CHECK(readUntil(a, "state profile=") == "state profile=");
     CHECK(readUntil(a, "state profile_startup=") == "state profile_startup=Evening DX");
+
+    // Band profiles: tuning into 3.5-3.8 MHz loads "Evening DX" by itself
+    sendText(a, "set profile_band=Evening DX|3.5-3.8\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    CHECK(readUntil(a, "state profile_bands=") == "state profile_bands=Evening DX=3.5-3.8");
+    sendText(a, "set profile_band=Evening DX|80 m\n");
+    CHECK(readUntil(a, "error").find("from-to in MHz") != std::string::npos);
+    sendText(a, "set rla4_dir1=20\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    {
+        std::lock_guard<std::mutex> l(m);
+        st["frequency"] = "3600000";
+    }
+    CHECK(readUntil(a, "state band_profile=") == "state band_profile=Evening DX");
+    {
+        std::lock_guard<std::mutex> l(m);
+        CHECK(st["rla4_dir1"] == "90");
+    }
+    sendText(a, "set profile_save=Evening DX\n"); // saving keeps the band
+    CHECK(readUntil(a, "ok") == "ok");
+    sendText(a, "set band_auto=false\n");
+    CHECK(readUntil(a, "ok") == "ok");
+    CHECK(readUntil(a, "state band_auto=") == "state band_auto=false");
     CLOSESOCK(a);
     server.stop();
 
@@ -312,6 +335,12 @@ static void testControlProfiles()
     ConfigFile cfg = loadConfig(path, "rsr200_server");
     CHECK(cfg.loadedProfile == "Evening DX" && cfg.values["rla4_dir1"] == "90" && cfg.values["ant1"] == "off");
     CHECK(cfg.profileValues["evening dx"].count("gain1") == 0); // only the host's profile keys
+    CHECK(cfg.profileValues["evening dx"]["band"] == "3.5-3.8" && cfg.values.count("band") == 0);
+    CHECK(cfg.bandAuto == "false" && cfg.values.count("band_auto") == 0);
+    double lo = 0, hi = 0;
+    CHECK(parseBand("7000-7200 kHz", lo, hi) && lo == 7e6 && hi == 7.2e6);
+    CHECK(parseBand("3,5 - 3,8 MHz", lo, hi) && lo == 3.5e6);
+    CHECK(!parseBand("3.8-3.5", lo, hi) && !parseBand("40m", lo, hi));
     std::remove(path);
 }
 

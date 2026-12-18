@@ -153,6 +153,10 @@ Named sets of settings in the settings file `rsr200.conf`, in sections
 | `profiles` | read-only: all names, separated by `\|`, in file order |
 | `profile` | the active profile, empty if none. **Write** a name to load it: its values are set one by one, `antenna` first; `error` names the first key that was refused, the others are still set. |
 | `profile_dirty` | read-only: `true` once a setting differs from the active profile |
+| `profile_bands` | `NAME=RANGE\|...` of the profiles that have a band (`band = 3.5-3.8`, MHz). Read-only. |
+| `profile_band` | **Write** `NAME\|3.5-3.8` to give a profile a band, `NAME\|` to take it away. |
+| `band_auto` | `true`: while `control=external`, tuning into a profile's band loads that profile once (the narrowest band wins). **Write** `false` to turn it off for this program (written as `band_auto = false` into its section). |
+| `band_profile` | the band profile loaded by the frequency, empty outside every band. Read-only. |
 | `profile_startup` | the profile this program loads at start. **Write** a name to change it (written as `profile = NAME` into the program's section), or nothing (`set profile_startup=`) for none. |
 | `profile_save` | write-only: saves the current settings under this name (new, or replaces it) and makes it active |
 | `profile_rename` | write-only: `old\|new` |

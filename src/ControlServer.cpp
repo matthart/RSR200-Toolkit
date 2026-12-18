@@ -394,6 +394,17 @@ Args ControlServer::currentState()
                 if (it != s.end() && it->second != kv.second) dirty = true;
             }
         s["profile_dirty"] = dirty ? "true" : "false";
+        // Band profiles: name=range|... of the profiles with "band =", and whether they load by themselves
+        std::string bands;
+        for (const auto &p : cfg.profiles) {
+            auto it = cfg.profileValues.find(lower(p));
+            if (it == cfg.profileValues.end()) continue;
+            auto b = it->second.find("band");
+            if (b != it->second.end() && !b->second.empty()) bands += (bands.empty() ? "" : "|") + p + "=" + b->second;
+        }
+        s["profile_bands"] = bands;
+        s["band_auto"] = lower(cfg.bandAuto) == "false" ? "false" : "true";
+        s["band_profile"] = _bandProfile;
     }
     return s;
 }
@@ -418,6 +429,38 @@ void ControlServer::snapshotProfile(const Args &hostState)
     }
 }
 
+// Band profiles: while the panel is in control, tuning into a profile's band
+// loads that profile once; it stays until the frequency enters another band.
+void ControlServer::autoBand(Args &state)
+{
+    if (_host.configPath.empty() || state["control"] != "external" || state["band_auto"] == "false") return;
+    auto f = state.find("frequency");
+    if (f == state.end() || f->second.empty()) return;
+    const double hz = std::atof(f->second.c_str());
+    const ConfigFile &cfg = profileFile(false);
+    std::string match;
+    double width = 0;
+    for (const auto &p : cfg.profiles) {
+        auto it = cfg.profileValues.find(lower(p));
+        if (it == cfg.profileValues.end()) continue;
+        auto b = it->second.find("band");
+        double lo, hi;
+        // The narrowest band wins where bands overlap
+        if (b != it->second.end() && parseBand(b->second, lo, hi) && hz >= lo && hz <= hi && (match.empty() || hi - lo < width)) {
+            match = p;
+            width = hi - lo;
+        }
+    }
+    if (match.empty()) { _bandProfile.clear(); return; }
+    if (lower(match) == lower(_bandProfile)) return;
+    _bandProfile = match;
+    char mhz[32];
+    std::snprintf(mhz, sizeof(mhz), "%.4f", hz / 1e6);
+    if (_log) _log(LOG_INFO, std::string("tuned to ") + mhz + " MHz: band profile \"" + match + "\"");
+    applyProfile(match);
+    state = currentState();
+}
+
 std::string ControlServer::applyProfile(const std::string &name)
 {
     ConfigValues values;
@@ -430,7 +473,7 @@ std::string ControlServer::applyProfile(const std::string &name)
     for (const auto &k : _host.profileKeys)
         if (values.count(k) && k != "antenna") order.push_back(k);
     for (const auto &kv : values)
-        if (std::find(order.begin(), order.end(), kv.first) == order.end()) order.push_back(kv.first);
+        if (kv.first != "band" && std::find(order.begin(), order.end(), kv.first) == order.end()) order.push_back(kv.first);
     std::string firstError;
     for (const auto &k : order) {
         std::string e = _host.set ? _host.set(k, values[k]) : std::string("not writable");
@@ -450,7 +493,7 @@ std::string ControlServer::applyProfile(const std::string &name)
 std::string ControlServer::setProfile(const std::string &key, const std::string &value, bool &handled)
 {
     handled = key == "profile" || key == "profile_save" || key == "profile_delete" || key == "profile_rename" ||
-              key == "profile_startup";
+              key == "profile_startup" || key == "profile_band" || key == "band_auto";
     if (!handled) return "";
     if (_host.configPath.empty()) return "no settings file, so no profiles";
     if (key == "profile") return applyProfile(value);
@@ -470,6 +513,8 @@ std::string ControlServer::setProfile(const std::string &key, const std::string 
             auto it = s.find(k);
             if (it != s.end() && !it->second.empty()) save[k] = it->second;
         }
+        ConfigValues old;
+        if (findProfile(cfg, value, old) && old.count("band")) save["band"] = old["band"]; // saving keeps the band
         if (!writeConfigText(_host.configPath, setProfileSection(text, value, save), err)) return err;
         _activeProfile = value;
         snapshotProfile(s);
@@ -490,6 +535,25 @@ std::string ControlServer::setProfile(const std::string &key, const std::string 
         if (!writeConfigText(_host.configPath, renameProfileSection(text, real, to), err)) return err;
         if (lower(_activeProfile) == lower(real)) _activeProfile = to;
         if (_log) _log(LOG_INFO, "profile \"" + real + "\" renamed to \"" + to + "\"");
+    } else if (key == "profile_band") { // name|3.5-3.8 (MHz), name| = no band
+        size_t bar = value.find('|');
+        if (bar == std::string::npos) return "name|from-to expected";
+        const std::string name = trim(value.substr(0, bar)), band = trim(value.substr(bar + 1));
+        ConfigValues values;
+        if (!findProfile(cfg, name, values, &real)) return "no profile " + name;
+        double lo, hi;
+        if (!band.empty() && !parseBand(band, lo, hi)) return "band: from-to in MHz, e.g. 3.5-3.8";
+        if (band.empty()) values.erase("band");
+        else values["band"] = band;
+        if (!writeConfigText(_host.configPath, setProfileSection(text, real, values), err)) return err;
+        if (lower(_bandProfile) == lower(real)) _bandProfile.clear(); // check the frequency again
+        if (_log) _log(LOG_INFO, band.empty() ? "profile \"" + real + "\" has no band" : "profile \"" + real + "\" loads in " + band + " MHz");
+    } else if (key == "band_auto") {
+        if (value != "true" && value != "false") return "true or false";
+        if (_host.section.empty()) return "no program section";
+        if (!writeConfigText(_host.configPath, setSectionKey(text, _host.section, "band_auto", value == "false" ? "false" : ""), err)) return err;
+        _bandProfile.clear();
+        if (_log) _log(LOG_INFO, value == "false" ? "band profiles off" : "band profiles on");
     } else { // profile_startup
         if (!value.empty() && !findProfile(cfg, value, dummy, &real)) return "no profile " + value;
         if (_host.section.empty()) return "no program section";
@@ -540,6 +604,7 @@ void ControlServer::pushLoop()
         {
             std::lock_guard<std::mutex> lock(_stateMutex);
             Args now = currentState();
+            autoBand(now);
             for (const auto &kv : now) {
                 auto it = _last.find(kv.first);
                 if (it == _last.end() || it->second != kv.second) lines.push_back("state " + kv.first + "=" + kv.second);

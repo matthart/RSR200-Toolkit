@@ -79,6 +79,7 @@ private:
     // Profile keys of set; 'handled' false for any other key.
     std::string setProfile(const std::string &key, const std::string &value, bool &handled);
     std::string applyProfile(const std::string &name);
+    void autoBand(Args &state); // loads the band profile of the frequency (state: currentState())
     void snapshotProfile(const Args &hostState);
     const ConfigFile &profileFile(bool reload);
 
@@ -102,6 +103,7 @@ private:
 
     // Profiles, guarded by _stateMutex
     std::string _activeProfile;
+    std::string _bandProfile; // the band profile loaded by autoBand, "" outside every band
     Args _profileSnapshot; // the profile's keys as the host reported them after loading or saving
     ConfigFile _cfg;
     std::chrono::steady_clock::time_point _cfgReadAt;

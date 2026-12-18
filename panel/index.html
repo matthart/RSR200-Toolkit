@@ -124,6 +124,10 @@ fieldset:disabled .pad{cursor:not-allowed}
 .prow .name{flex-grow:1;min-width:0;height:30px;text-align:left;padding:0 10px;border-radius:6px;font-size:12px;background:var(--panel);color:#cdd4de;border:1px solid var(--line2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prow .name.on{background:var(--sel);color:#fff;border-color:var(--acc)}
 .prow input{flex-grow:1}
+.prow.band{padding-left:10px;margin-top:-2px}
+.prow.band .lbl{font-size:11px;color:var(--dim)}
+.bandbtn{height:24px;padding:0 8px;border-radius:12px;font-size:11px;background:transparent;color:var(--dim);border:1px dashed var(--line2)}
+.bandbtn.set{border-style:solid;color:var(--soft)}.bandbtn.on{border-color:var(--ok);color:var(--ok)}
 .star{height:30px;padding:0 8px;border-radius:6px;font-size:11px;background:transparent;color:var(--dim);border:1px solid var(--line2);white-space:nowrap}
 .star.on{background:#33270f;color:var(--acc);border-color:var(--acc)}
 .tiny{height:30px;min-width:30px;display:flex;align-items:center;justify-content:center;border-radius:6px;border:1px solid var(--line2);background:var(--panel);font-size:12px;padding:0 6px}
@@ -166,6 +170,7 @@ const counters = { ov1: 0, ov2: 0, aaOn: 0, aaAll: 0, pps: null, lastPackets: nu
 const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'status', goal: 'cancel', onTop: false, stripWidth: 1100,
   tempWarm: 65, tempHot: 75, gpsWarn: true, updateCheck: true }, loadPrefs());
 ui.tab = null;           // set from the receiver on connect
+let bandEdit = null, bandText = '';
 let lastRxTab = null, editing = null, renameText = '', newName = '', confirmDel = null, pad = null, sweep = null;
 
 function loadPrefs() { try { return JSON.parse(localStorage.getItem('rsr200-control') || '{}'); } catch (e) { return {}; } }
@@ -555,7 +560,10 @@ function rxProfiles() {
   if (!has('profiles')) return '<div class="card"><span class="cap">Profiles</span><span class="note">' + esc(hostTitle()) + ' runs without a settings file (config=none), so there are no profiles.</span></div>';
   const names = K.profiles ? K.profiles.split('|') : [];
   const cur = (K.profile || '').toLowerCase(), start = (K.profile_startup || '').toLowerCase();
+  const bands = {};
+  (K.profile_bands ? K.profile_bands.split('|') : []).forEach((x) => { const e = x.lastIndexOf('='); if (e > 0) bands[x.slice(0, e).toLowerCase()] = x.slice(e + 1); });
   let h = '<div class="card"><span class="cap">Profiles (saved in rsr200.conf)</span>';
+  if (has('band_auto')) h += '<label class="check ctl">Band profiles load by themselves when ' + esc(hostTitle()) + ' tunes into their band<input type="checkbox" data-check="band_auto" ' + (K.band_auto !== 'false' ? 'checked' : '') + '></label>';
   if (!names.length) h += '<span class="note">No profiles yet. Set the receiver up, give it a name below and save it.</span>';
   names.forEach((n, i) => {
     h += '<div class="prow">';
@@ -569,9 +577,18 @@ function rxProfiles() {
         + '<button class="tiny ctl' + (confirmDel === n ? ' danger' : '') + '" aria-label="Delete ' + esc(n) + '" data-act="delProfile" data-i="' + i + '" style="' + (confirmDel === n ? 'color:#ff8a7a;border-color:#5c2a24' : '') + '">' + (confirmDel === n ? 'Delete?' : I.del) + '</button>';
     }
     h += '</div>';
+    if (has('profile_bands')) {
+      const b = bands[n.toLowerCase()] || '', active = (K.band_profile || '').toLowerCase() === n.toLowerCase();
+      if (bandEdit === n) {
+        h += '<div class="prow band"><span class="lbl">Band</span><input type="text" id="bandin" aria-label="Band of ' + esc(n) + ' in MHz" placeholder="e.g. 3.5-3.8" value="' + esc(bandText) + '" data-enter="bandOk" data-i="' + i + '"><span class="dim" style="font-size:12px">MHz</span><button class="tiny ctl" data-act="bandOk" data-i="' + i + '">OK</button><button class="tiny" data-act="bandCancel">✕</button></div>';
+      } else {
+        h += '<div class="prow band"><button class="bandbtn ctl' + (b ? ' set' : '') + (active ? ' on' : '') + '" data-act="bandEdit" data-i="' + i + '" title="' + (b ? 'Loads by itself between ' + esc(b) + ' MHz. Click to change; empty = no band.' : 'Give this profile a frequency range: it loads by itself when the program tunes into it') + '">'
+          + (b ? 'Band ' + esc(b.replace('-', '–')) + ' MHz' + (active ? ' · tuned in' : '') : '+ Band') + '</button></div>';
+      }
+    }
   });
   h += '<div class="row"><input type="text" id="newp" aria-label="Name for a new profile" placeholder="New profile name" value="' + esc(newName) + '" style="flex-grow:1" data-enter="saveNew" class="ctl"><button class="btn ctl" data-act="saveNew">Save current</button></div>'
-    + '<span class="note">A profile keeps antenna, supply, direction, ATT, combining and diversity settings (not the ADC clock, which follows the sample rate). ★ Start marks the profile ' + esc(hostTitle()) + ' loads when it opens the receiver.</span></div>';
+    + '<span class="note">A profile keeps antenna, supply, direction, ATT, combining and diversity settings (not the ADC clock, which follows the sample rate). ★ Start marks the profile ' + esc(hostTitle()) + ' loads when it opens the receiver. A band (e.g. 3.5-3.8 MHz) loads the profile by itself when the program tunes into it, while the panel is in control.</span></div>';
   return h;
 }
 
@@ -735,7 +752,7 @@ function onClick(e) {
 function doAct(act, v, i, el) {
   const d = doc();
   const a = d.activeElement;
-  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet|tempSet)$/.test(act)) a.blur();
+  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet|tempSet|bandOk)$/.test(act)) a.blur();
   switch (act) {
     case 'tab':
       ui.tab = v;
@@ -762,6 +779,21 @@ function doAct(act, v, i, el) {
     case 'startProfile': { const n = profileName(i); set({ profile_startup: (K.profile_startup || '').toLowerCase() === n.toLowerCase() ? '' : n }); break; }
     case 'rename': editing = profileName(i); renameText = editing; setTimeout(() => { const f = doc().getElementById('ren'); if (f) { f.focus(); f.select(); } }, 60); break;
     case 'renameCancel': editing = null; break;
+    case 'bandEdit': {
+      const n = profileName(i), bands = (K.profile_bands || '').split('|');
+      const cur = bands.find((x) => x.toLowerCase().startsWith(n.toLowerCase() + '='));
+      bandEdit = n; bandText = cur ? cur.slice(n.length + 1) : '';
+      setTimeout(() => { const f = doc().getElementById('bandin'); if (f) { f.focus(); f.select(); } }, 60);
+      break;
+    }
+    case 'bandCancel': bandEdit = null; break;
+    case 'bandOk': {
+      const f = d.getElementById('bandin'), t = (f ? f.value : bandText).trim(), n = bandEdit;
+      if (t && !/^\d+([.,]\d+)?\s*-\s*\d+([.,]\d+)?\s*(mhz|khz)?$/i.test(t)) { toast('Band: from-to in MHz, e.g. 3.5-3.8'); break; }
+      if (f) f.blur();
+      bandEdit = null; set({ profile_band: n + '|' + t });
+      break;
+    }
     case 'renameOk': {
       const f = d.getElementById('ren'), n = (f ? f.value : renameText).trim(), old = editing;
       const err = checkName(n); if (err) { toast(err); break; }
@@ -819,17 +851,19 @@ function onChange(e) {
   if (el.dataset.range) { delete el.dataset.busy; set({ [el.dataset.range]: el.value }); }
   if (el.id === 'newp') newName = el.value;
   if (el.id === 'ren') renameText = el.value;
+  if (el.id === 'bandin') bandText = el.value;
 }
 function onInput(e) {
   const el = e.target;
   if (el.dataset.range) { el.dataset.busy = '1'; const l = doc().getElementById(el.dataset.label); if (l) l.textContent = signed(el.value) + ' dB'; }
   if (el.id === 'newp') newName = el.value;
   if (el.id === 'ren') renameText = el.value;
+  if (el.id === 'bandin') bandText = el.value;
 }
 function onKey(e) {
   const el = e.target;
   if (e.key === 'Enter' && el.dataset && el.dataset.enter) { e.preventDefault(); doAct(el.dataset.enter, '', Number(el.dataset.i), el); }
-  if (e.key === 'Escape' && editing) { editing = null; render(); }
+  if (e.key === 'Escape' && (editing || bandEdit)) { editing = null; bandEdit = null; render(); }
 }
 
 // Diversity pad: angle = phase of HF2, distance = HF2 level against HF1 (-20 .. +18 dB).

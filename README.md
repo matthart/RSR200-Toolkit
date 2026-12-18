@@ -413,6 +413,21 @@ profiles and picks the one loaded at start; it changes only that one section
 or `profile =` line and keeps comments and everything else in the file.
 Names: up to 40 characters, spaces allowed, not `# ; | [ ] =`.
 
+**Band profiles.** A profile can have a frequency range, `band = 3.5-3.8` (MHz,
+or `3500-3800 kHz`). While the panel is in control, tuning the program into
+that range loads the profile by itself, once; it stays until you tune into
+another profile's band (the narrowest band wins where bands overlap). In the
+panel: Receiver → Profiles → **+ Band** under a profile. `band_auto = false` in a
+program's section (the checkbox above the list) turns it off for that program.
+
+```ini
+[profile 80 m RLA4]
+band = 3.5-3.8
+ant1 = rla4
+rla4_dir1 = 45
+gain1 = -7
+```
+
 ## FoxSDR
 
 [FoxSDR](https://github.com/wonderingStars/foxsdr) reaches radios it has no own
