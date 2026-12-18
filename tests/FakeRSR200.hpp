@@ -32,6 +32,10 @@ public:
     unsigned clock10 = 1250;
     std::atomic<bool> skipCounter{false};
     std::atomic<bool> answer{true};
+    // Packets made between two pauses. On Windows the shortest sleep is 1 to
+    // 15 ms, not 50 µs, so the LAN simulation (128+ packets a block) asks for
+    // a whole block at a time, or a block would take seconds.
+    std::atomic<int> packetsPerPause{1};
 
     void start(PacketHandler onPacket, ErrorHandler) override
     {
@@ -129,7 +133,10 @@ private:
             pkt[USB_HDR_OFFSET + 3] = cmdNum;
             std::memcpy(pkt + USB_CMD_OFFSET, cmd, 8);
             _on(pkt);
-            std::this_thread::sleep_for(std::chrono::microseconds(50));
+            if (++_sincePause >= packetsPerPause) {
+                _sincePause = 0;
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
+            }
         }
     }
 
@@ -137,6 +144,7 @@ private:
     std::thread _t;
     std::atomic<bool> _run{false};
     uint32_t _counter = 1000;
+    int _sincePause = 0;
     uint8_t _cmdNum = 7;
     uint8_t _cmd[8] = {0x00, 0, 0, 0, 0, 0, 0, 0};
 };

@@ -88,6 +88,7 @@ private:
     {
         _client = ::accept(_listen, nullptr, nullptr);
         if (!_run) return;
+        usb.packetsPerPause = 256; // about a block per pause (see FakeRSR200)
         usb.start([this](const uint8_t *pkt) { onPacket(pkt); }, nullptr);
         std::vector<uint8_t> in;
         uint8_t buf[256];
