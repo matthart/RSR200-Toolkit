@@ -21,6 +21,7 @@ add_executable(rsr200_server
     main.cpp
     ${RSR200_SRC}/Receiver.cpp
     ${RSR200_SRC}/UsbTransport.cpp
+    ${RSR200_SRC}/LanTransport.cpp
     ${RSR200_SRC}/FTD3XXLoader.cpp
     ${RSR200_SRC}/ConfigFile.cpp
     ${RSR200_SRC}/ControlServer.cpp

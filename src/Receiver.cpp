@@ -16,6 +16,8 @@ namespace {
 
 constexpr size_t RING_PACKETS = 4096;            // 16 MiB of IQ, ~0.1 s at 85 MSps
 constexpr double USB_BUDGET_BYTES_PER_S = 200e6; // above this, "auto" picks 16-bit samples
+constexpr double LAN_BUDGET_BYTES_PER_S = 80e6;  // the same over LAN (1 Gbit/s, about 110 MB/s of IQ at best)
+constexpr double LAN_MAX_BYTES_PER_S = 112e6;
 constexpr int ATT_MIN = 0, ATT_MAX = 35, ATT_ZERO_DB = 7;
 constexpr auto REPLY_TIMEOUT = std::chrono::milliseconds(700);
 constexpr uint64_t PACKETS_TO_SKIP_AFTER_CHANGE = 8;
@@ -285,7 +287,8 @@ Layout Receiver::layoutFor(unsigned decimExp, const std::string &bits) const
     else {
         Layout wide = l;
         wide.bits16 = false;
-        l.bits16 = rateFor(decimExp) * wide.bytesPerFrame() > USB_BUDGET_BYTES_PER_S;
+        const bool lan = _transport && _transport->interfaceId() == IF_LAN;
+        l.bits16 = rateFor(decimExp) * wide.bytesPerFrame() > (lan ? LAN_BUDGET_BYTES_PER_S : USB_BUDGET_BYTES_PER_S);
     }
     return l;
 }
@@ -309,12 +312,15 @@ void Receiver::applyDataTransfer()
     }
 
     Reply r;
-    if (!transact([&](uint32_t n) { return cmdDataTransfer(n, IF_USB, pm, dsp); }, CMD_DATA_TRANSFER, r, "set USB data transfer"))
+    if (!transact([&](uint32_t n) { return cmdDataTransfer(n, _transport->interfaceId(), pm, dsp); }, CMD_DATA_TRANSFER, r, "set data transfer"))
         return;
+    if (_transport->interfaceId() == IF_LAN && rateFor(_decimExp) * l.bytesPerFrame() > LAN_MAX_BYTES_PER_S)
+        logf(LOG_WARNING, "RSR200: %.6g MSps needs %.0f MB/s, more than LAN carries (about 110 MB/s): samples will be lost. "
+                          "Pick a lower sample rate or 16 bit, or use USB.", rateFor(_decimExp) / 1e6, rateFor(_decimExp) * l.bytesPerFrame() / 1e6);
     if (r.data[0] != 0)
-        logf(LOG_WARNING, "RSR200: USB mode change answered %u: the interface wants a reconnect. "
+        logf(LOG_WARNING, "RSR200: mode change answered %u: the interface wants a reconnect. "
                        "If the samples look wrong, restart the stream.", unsigned(r.data[0]));
-    logf(LOG_INFO, "RSR200: USB %.6g MSps (ADC %.1f MHz / %u), %s, %s", rateFor(_decimExp) / 1e6,
+    logf(LOG_INFO, "RSR200: %s %.6g MSps (ADC %.1f MHz / %u), %s, %s", _transport->interfaceId() == IF_LAN ? "LAN" : "USB", rateFor(_decimExp) / 1e6,
                    _adcClock10 / 10.0, 2u << _decimExp, l.bits16 ? "16 bit" : "24 bit",
                    _dsp == Dsp::Dual ? "2 channels, two receivers" : twoChannelPath() ? "2 channels, channel 2 delivered"
                    : _dsp == Dsp::Diversity ? "diversity" : "1 channel");

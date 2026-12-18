@@ -39,6 +39,12 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 #include "FakeRSR200.hpp"
+#include "FakeLanRSR200.hpp"
+
+// openTransport (LanTransport.cpp) falls back to USB; there is none here.
+namespace rsr200 {
+std::unique_ptr<Transport> openUsb(const std::string &, int, const std::string &) { throw std::runtime_error("no USB in the test"); }
+} // namespace rsr200
 
 static void testProtocolHelpers()
 {
@@ -315,6 +321,69 @@ static void testControlPort()
     CHECK(d3.controlPort() == 0 && d3.readSetting("control") == "external");
 }
 
+// LAN: the same receiver behind the TCP port, blocks of 130560 samples
+static void testLan()
+{
+    FakeLanRSR200 lan;
+    std::unique_ptr<Transport> t;
+    try {
+        t = openLan("127.0.0.1:" + std::to_string(lan.port));
+    } catch (const std::exception &e) {
+        std::printf("FAIL LAN open: %s\n", e.what());
+        failures++;
+        return;
+    }
+    CHECK(t->interfaceId() == IF_LAN);
+    CHECK(t->describe().find("LAN 127.0.0.1") == 0);
+    SoapyRSR200 dev(std::move(t), {{"control_port", "off"}});
+    CHECK(dev.getHardwareInfo()["serial"] == "0025");
+    CHECK(dev.getHardwareInfo()["connection"].find("LAN") == 0);
+    Bytes dt = lan.lastLan(CMD_DATA_TRANSFER);
+    CHECK(dt.size() == 9 && dt[5] == IF_LAN);
+    CHECK(lan.lastSize == 0); // 7.8 MSps 24 bit: 1 channel 24 bit
+    dev.setFrequency(SOAPY_SDR_RX, 0, 7.1e6);
+    CHECK(lan.usb.lo == 7100000);
+    CHECK(lan.lastLan(CMD_SET_LO_IP).size() == 11);
+    dev.setGain(SOAPY_SDR_RX, 0, -10);
+    CHECK(lan.usb.att1 == (17 | 0x80));
+    CHECK(lan.lastLan(CMD_VAR16).size() == 9);
+
+    // 16 bit: a new stream with size 7 after the mode change
+    dev.writeSetting("bits", "16");
+    CHECK(lan.lastSize == 7 && (lan.usb.portMode & 0x20));
+    auto *st = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CS16, {0}, {});
+    dev.activateStream(st, 0, 0, 0);
+    std::vector<int16_t> b(2 * 3000);
+    size_t got = 0;
+    int flags;
+    long long tt;
+    for (int tries = 0; got < 3000 && tries < 200; tries++) {
+        void *bp[1] = {b.data() + 2 * got};
+        int r = dev.readStream(st, bp, 3000 - got, flags, tt, 200000);
+        if (r > 0) got += size_t(r);
+    }
+    CHECK(got == 3000);
+    bool ok = true;
+    for (size_t k = 1; k < got && ok; k++) ok = b[2 * k] == (b[2 * (k - 1)] + 1) % 1000 && b[2 * k + 1] == -b[2 * k];
+    CHECK(ok);
+
+    // A lost block is an overflow and counts its 128 packets
+    lan.dropBlock = true;
+    bool overflow = false;
+    for (int tries = 0; tries < 400 && !overflow; tries++) {
+        void *bp[1] = {b.data()};
+        overflow = dev.readStream(st, bp, 2000, flags, tt, 200000) == SOAPY_SDR_OVERFLOW;
+    }
+    CHECK(overflow);
+    CHECK(dev.readSensor("lost_packets") == "128");
+    dev.deactivateStream(st, 0, 0);
+    dev.closeStream(st);
+
+    // Two channels 16 bit: size 15
+    dev.setAntenna(SOAPY_SDR_RX, 0, "HF2");
+    CHECK(lan.lastSize == 15 && (lan.usb.portMode & 0x10) && lan.usb.dspMode == DSP_SEPARATE);
+}
+
 int main()
 {
     SoapySDR::setLogLevel(SOAPY_SDR_WARNING);
@@ -322,6 +391,7 @@ int main()
     testConfigFile();
     testProfiles();
     testControlPort();
+    testLan();
 
     auto fakeOwned = std::unique_ptr<FakeRSR200>(new FakeRSR200());
     FakeRSR200 *fake = fakeOwned.get();

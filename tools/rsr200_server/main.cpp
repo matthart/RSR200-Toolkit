@@ -21,6 +21,7 @@
 #include "ConfigFile.hpp"
 #include "ControlServer.hpp"
 #include "Receiver.hpp"
+#include "Recorder.hpp"
 #include "Transport.hpp"
 #include "Version.hpp"
 
@@ -28,11 +29,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <csignal>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -121,7 +125,13 @@ void usage()
                  "  the panel's web files (default: the built-in page).\n"
                  "  section=<name> reads [name] of rsr200.conf (default [rsr200_server]),\n"
                  "  so each rtl_tcp program can have its own settings.\n"
-                 "  config=<file> names the settings file (default: RSR200_CONFIG).\n",
+                 "  config=<file> names the settings file (default: RSR200_CONFIG).\n"
+                 "  lan=<ip>[:port] uses the RSR200's LAN port instead of USB (lan=on:\n"
+                 "  192.168.1.10:55557).\n"
+                 "  port2=<port>: second rtl_tcp port, channel 2 of two receivers\n"
+                 "  (default: port + 1, off = none).\n"
+                 "  record_dir=<folder>, record_channels=1|2|both, record_start=[YYYY-MM-DD ]HH:MM\n"
+                 "  (local time), record_minutes=<n>: IQ recording as WAV (16 bit).\n",
                  RSR200_VERSION);
 }
 
@@ -186,16 +196,26 @@ void putBe32(uint8_t *p, uint32_t v)
 
 } // namespace
 
-// What the rtl_tcp session and the control port share.
+// What the rtl_tcp sessions, the stream and the control port share. Index 0 is
+// the client of the main port (channel 1), 1 the client of the second port
+// (channel 2 with two receivers).
 struct Shared {
     std::atomic<bool> autoInput{true};      // HF1 below 66 MHz, VHF above
     std::atomic<bool> autoGain{true};       // digital gain set by the AGC
     std::atomic<double> digitalGainDb{30.0};
     std::mutex clientMutex;
-    std::string client;                     // address of the rtl_tcp client, "" = none
-    std::atomic<double> clientRate{0};      // sample rate the client asked for, Hz
-    std::atomic<double> clientGain{-1};     // the client's tuner gain, dB; < 0 = not set
-    std::string listen;                     // address:port of the rtl_tcp server, set before the control port starts
+    std::string client[2];                  // address of the rtl_tcp client, "" = none
+    std::atomic<double> clientRate[2];      // sample rate the client asked for, Hz
+    std::atomic<double> clientGain[2];      // the client's tuner gain, dB; < 0 = not set
+    std::string listen, listen2;            // address:port of the rtl_tcp ports, set before the control port starts
+    Recorder recorder;
+    Shared()
+    {
+        for (int c = 0; c < 2; c++) {
+            clientRate[c] = 0;
+            clientGain[c] = -1;
+        }
+    }
 };
 
 // Changes the sample rate by a small factor. The ADC clock can be set in
@@ -246,10 +266,12 @@ private:
     std::vector<float> _buf, _out;
 };
 
-// One client connection: applies its commands to the receiver.
+// One client connection: applies its commands to the receiver. Channel 0 is
+// the main port; channel 1 the second port, which gets channel 2 of two
+// receivers (dsp_mode=dual): its own frequency (setFrequency2) and ATT (gain2).
 class Session {
 public:
-    Session(Receiver &rx, Shared &shared) : _rx(rx), _shared(shared) {}
+    Session(Receiver &rx, Shared &shared, unsigned ch) : _rx(rx), _shared(shared), _ch(ch) {}
 
     // Handles one 5-byte command.
     void command(uint8_t cmd, uint32_t param)
@@ -264,8 +286,8 @@ public:
                 if (param < R820T_GAIN_COUNT) setTunerGain(R820T_GAINS[param]);
                 break;
             case 0x0e: // bias tee: +12 V on the input in use
-                _rx.writeSetting(_rx.antenna() == "HF2" ? "ant2" : "ant1", param ? "12v" : "off");
-                logLine("antenna power %s", param ? "on" : "off");
+                _rx.writeSetting(_ch == 1 || _rx.antenna() == "HF2" ? "ant2" : "ant1", param ? "12v" : "off");
+                logLine("%santenna power %s", prefix(), param ? "on" : "off");
                 break;
             case 0x05: // frequency correction: the RSR200's clock is GPS controlled
             case 0x06: // IF gain
@@ -276,10 +298,10 @@ public:
             case 0x0b: // RTL xtal
             case 0x0c: // tuner xtal
                 break;
-            default: logLine("command 0x%02x (%u) ignored", cmd, param); break;
+            default: logLine("%scommand 0x%02x (%u) ignored", prefix(), cmd, param); break;
             }
         } catch (const std::exception &e) {
-            logLine("ERROR: command 0x%02x: %s", cmd, e.what());
+            logLine("ERROR: %scommand 0x%02x: %s", prefix(), cmd, e.what());
         }
     }
 
@@ -287,7 +309,8 @@ public:
     void toU8(const float *in, size_t samples, std::vector<uint8_t> &out)
     {
         out.resize(samples * 2);
-        float g = float(std::pow(10.0, _shared.digitalGainDb.load() / 20.0) * 127.0);
+        if (!_shared.autoGain) _gainDb = _shared.digitalGainDb.load();
+        float g = float(std::pow(10.0, _gainDb / 20.0) * 127.0);
         double power = 0;
         for (size_t i = 0; i < samples * 2; i++) {
             float v = in[i] * g;
@@ -302,7 +325,8 @@ public:
             if (rms > 0) {
                 double errDb = 20 * std::log10(0.2 / rms);
                 double step = std::max(-1.0, std::min(1.0, errDb * 0.1));
-                _shared.digitalGainDb = std::max(-10.0, std::min(80.0, _shared.digitalGainDb.load() + step));
+                _gainDb = std::max(-10.0, std::min(80.0, _gainDb + step));
+                if (_ch == 0) _shared.digitalGainDb = _gainDb; // what the panel shows
             }
         }
     }
@@ -311,16 +335,33 @@ public:
 
     void setRate(double rate)
     {
-        _shared.clientRate = rate;
-        _rx.setSampleRate(rate);
+        _shared.clientRate[_ch] = rate;
+        bool other;
+        {
+            std::lock_guard<std::mutex> lock(_shared.clientMutex);
+            other = !_shared.client[_ch ^ 1].empty();
+        }
+        // Both channels come at one rate: the main port's client sets it, the second follows by resampling.
+        if (_ch == 0 || !other) _rx.setSampleRate(rate);
         resampler.setRates(_rx.sampleRate(), rate);
-        logLine("sample rate %.6f MSps: the RSR200 runs at %.6f MSps%s", rate / 1e6, _rx.sampleRate() / 1e6,
+        logLine("%ssample rate %.6f MSps: the RSR200 runs at %.6f MSps%s", prefix(), rate / 1e6, _rx.sampleRate() / 1e6,
                 std::fabs(resampler.step() - 1.0) > 1e-9 ? ", resampled to the exact rate" : "");
+        if (std::fabs(resampler.step() - 1.0) > 0.1)
+            logLine("WARNING: %sthe two clients want different rates; the second port's is resampled from the first's", prefix());
     }
 
+    unsigned channel() const { return _ch; }
+
 private:
+    const char *prefix() const { return _ch == 1 ? "CH2: " : ""; }
+
     void setFrequency(double hz)
     {
+        if (_ch == 1) {
+            _rx.setFrequency2(hz);
+            logLine("CH2: frequency %.6f MHz", hz / 1e6);
+            return;
+        }
         if (_shared.autoInput && _rx.antenna() != "HF2") {
             bool vhf = hz >= VHF_FROM_HZ;
             if (vhf != (_rx.readSetting("input1") == "vhf")) {
@@ -336,17 +377,53 @@ private:
     void setTunerGain(double dB)
     {
         double att = std::max(double(GAIN_MIN_DB), std::min(double(GAIN_MAX_DB), GAIN_MIN_DB + dB));
-        _rx.setGain(std::round(att));
-        _shared.clientGain = dB;
-        logLine("gain %.1f dB -> ATT %+d dB", dB, int(std::round(att)));
+        if (_ch == 1) _rx.writeSetting("gain2", std::to_string(int(std::round(att))));
+        else _rx.setGain(std::round(att));
+        _shared.clientGain[_ch] = dB;
+        logLine("%sgain %.1f dB -> ATT %+d dB", prefix(), dB, int(std::round(att)));
     }
 
     Receiver &_rx;
     Shared &_shared;
+    const unsigned _ch;
+    double _gainDb = 30.0;
+};
+
+// A connected rtl_tcp client: the stream thread converts the samples and
+// queues them, the client's own thread sends them.
+struct Client {
+    Client(Receiver &rx, Shared &shared, unsigned ch, socket_t s) : session(rx, shared, ch), sock(s) {}
+    Session session;
+    socket_t sock;
+    std::atomic<bool> alive{true};
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<std::vector<uint8_t>> queue;
+    bool lagging = false;
+
+    // From the stream thread: n interleaved float pairs of the client's channel.
+    void push(const float *iq, size_t n, double rxRate)
+    {
+        const double want = session.resampler.step() > 0 ? rxRate / session.resampler.step() : rxRate;
+        (void)want;
+        size_t m2 = 0;
+        const float *res = session.resampler.process(iq, n, m2);
+        std::vector<uint8_t> out;
+        session.toU8(res, m2, out);
+        std::lock_guard<std::mutex> lock(m);
+        if (queue.size() >= 64) { // about 0.5 s behind: drop rather than fall further behind
+            if (!lagging) logLine("WARNING: %sclient too slow, samples dropped", session.channel() == 1 ? "CH2: " : "");
+            lagging = true;
+            return;
+        }
+        lagging = false;
+        queue.push_back(std::move(out));
+        cv.notify_one();
+    }
 };
 
 // The control port's view of rsr200_server: the receiver's keys plus
-// auto_input, digital_gain and client.
+// auto_input, digital_gain, the clients and the recorder.
 ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &cfg)
 {
     ControlServer::Host h;
@@ -360,21 +437,40 @@ ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &
     h.state = [&rx, &shared]() {
         Args s = receiverControlState(rx);
         s["control"] = "external"; // rsr200_server has no GUI of its own: the panel is in charge
+        s["dual_streams"] = "true"; // the second port gets channel 2 of two receivers
         s["auto_input"] = shared.autoInput ? "true" : "false";
         char b[32];
         std::snprintf(b, sizeof(b), "%.1f", shared.digitalGainDb.load());
         s["digital_gain"] = shared.autoGain ? "auto" : b;
         s["digital_gain_db"] = b;
         s["listen"] = shared.listen;
-        std::lock_guard<std::mutex> lock(shared.clientMutex);
-        s["client"] = shared.client;
-        const bool connected = !shared.client.empty();
-        s["clients"] = connected ? "1" : "0";
-        std::snprintf(b, sizeof(b), "%.0f", shared.clientRate.load());
-        s["rate_requested"] = connected && shared.clientRate > 0 ? b : "";
-        std::snprintf(b, sizeof(b), "%.1f", shared.clientGain.load());
-        s["client_gain"] = connected && shared.clientGain >= 0 ? b : "";
-        s["resampling"] = connected && shared.clientRate > 0 && std::fabs(shared.clientRate - rx.sampleRate()) > 0.5 ? "true" : "false";
+        s["listen2"] = shared.listen2;
+        {
+            std::lock_guard<std::mutex> lock(shared.clientMutex);
+            s["client"] = shared.client[0];
+            s["client2"] = shared.client[1];
+            s["clients"] = std::to_string(int(!shared.client[0].empty()) + int(!shared.client[1].empty()));
+            const bool connected = !shared.client[0].empty();
+            std::snprintf(b, sizeof(b), "%.0f", shared.clientRate[0].load());
+            s["rate_requested"] = connected && shared.clientRate[0] > 0 ? b : "";
+            std::snprintf(b, sizeof(b), "%.1f", shared.clientGain[0].load());
+            s["client_gain"] = connected && shared.clientGain[0] >= 0 ? b : "";
+            s["resampling"] = connected && shared.clientRate[0] > 0 && std::fabs(shared.clientRate[0] - rx.sampleRate()) > 0.5 ? "true" : "false";
+            std::snprintf(b, sizeof(b), "%.0f", shared.clientRate[1].load());
+            s["rate_requested2"] = !shared.client[1].empty() && shared.clientRate[1] > 0 ? b : "";
+        }
+        Recorder &r = shared.recorder;
+        s["record"] = r.on() ? "true" : "false";
+        s["record_channels"] = r.channels();
+        s["record_dir"] = r.dir();
+        s["record_file"] = r.file();
+        std::snprintf(b, sizeof(b), "%.0f", r.seconds());
+        s["record_seconds"] = b;
+        s["record_bytes"] = std::to_string(r.bytes());
+        s["record_start"] = r.startAt();
+        std::snprintf(b, sizeof(b), "%g", r.minutes());
+        s["record_minutes"] = b;
+        s["record_error"] = r.error();
         return s;
     };
     h.set = [&rx, &shared](const std::string &key, const std::string &value) -> std::string {
@@ -395,6 +491,26 @@ ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &
             shared.digitalGainDb = std::max(-10.0, std::min(80.0, v));
             return "";
         }
+        Recorder &r = shared.recorder;
+        if (key == "record") {
+            if (value != "true" && value != "false") return "true or false";
+            if (value == "true") r.start();
+            else r.stop();
+            logLine(value == "true" ? "recording on" : "recording stopped");
+            return "";
+        }
+        if (key == "record_channels") return r.setChannels(value);
+        if (key == "record_dir") {
+            if (r.on()) return "stop the recording first";
+            r.setDir(value);
+            return "";
+        }
+        if (key == "record_start") {
+            std::string e = r.setStartAt(value);
+            if (e.empty()) logLine(value.empty() ? "no scheduled recording" : "recording scheduled for %s", r.startAt().c_str());
+            return e;
+        }
+        if (key == "record_minutes") return r.setMinutes(value);
         if (key == "adc_clock" || key == "auto_clock") return "set by the rtl_tcp client's sample rate";
         std::string e = receiverControlSet(rx, key, value);
         // The panel chose the input: no more switching by frequency.
@@ -403,6 +519,178 @@ ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &
     };
     return h;
 }
+
+socket_t listenOn(const std::string &address, int port)
+{
+    socket_t listener = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listener == BAD_SOCKET) return BAD_SOCKET;
+    int yes = 1;
+    ::setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
+    sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(uint16_t(port));
+    if (::inet_pton(AF_INET, address.c_str(), &addr.sin_addr) != 1 ||
+        ::bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || ::listen(listener, 1) != 0) {
+        CLOSESOCK(listener);
+        return BAD_SOCKET;
+    }
+    return listener;
+}
+
+// The clients of both ports, for the stream thread.
+struct Clients {
+    std::mutex m;
+    std::shared_ptr<Client> c[2];
+    std::shared_ptr<Client> get(unsigned ch)
+    {
+        std::lock_guard<std::mutex> lock(m);
+        return c[ch];
+    }
+    bool any()
+    {
+        std::lock_guard<std::mutex> lock(m);
+        return c[0] || c[1];
+    }
+};
+
+// Accepts one client at a time on a port and serves it until it goes away.
+void servePort(Receiver &rx, Shared &shared, Clients &clients, socket_t listener, unsigned ch)
+{
+    int yes = 1;
+    for (;;) {
+        sockaddr_in peer;
+        socklen_t peerLen = sizeof(peer);
+        socket_t sock = ::accept(listener, reinterpret_cast<sockaddr *>(&peer), &peerLen);
+        if (sock == BAD_SOCKET) continue;
+        char peerText[64] = "?";
+        ::inet_ntop(AF_INET, &peer.sin_addr, peerText, sizeof(peerText));
+        const char *pre = ch == 1 ? "CH2: " : "";
+        logLine("%sclient %s connected", pre, peerText);
+        ::setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&yes), sizeof(yes));
+        if (ch == 1 && !rx.dual()) {
+            try {
+                rx.writeSetting("dsp_mode", "dual");
+                logLine("CH2: two receivers (dsp_mode=dual): the main port gets channel 1, this one channel 2");
+            } catch (const std::exception &e) {
+                logLine("ERROR: %s", e.what());
+            }
+        }
+
+        uint8_t header[12] = {'R', 'T', 'L', '0'};
+        putBe32(header + 4, TUNER_R820T);
+        putBe32(header + 8, R820T_GAIN_COUNT);
+        auto client = std::make_shared<Client>(rx, shared, ch, sock);
+        {
+            std::lock_guard<std::mutex> lock(shared.clientMutex);
+            shared.client[ch] = peerText;
+        }
+        client->session.setRate(ch == 1 && shared.clientRate[0] > 0 ? shared.clientRate[0].load() : 2.048e6);
+        client->alive = sendAll(sock, header, sizeof(header));
+        {
+            std::lock_guard<std::mutex> lock(clients.m);
+            clients.c[ch] = client;
+        }
+
+        std::thread commands([client]() {
+            uint8_t c[5];
+            while (client->alive && recvAll(client->sock, c, sizeof(c))) client->session.command(c[0], be32(c + 1));
+            client->alive = false;
+            client->cv.notify_all();
+        });
+        while (client->alive) {
+            std::vector<uint8_t> out;
+            {
+                std::unique_lock<std::mutex> lock(client->m);
+                client->cv.wait_for(lock, std::chrono::milliseconds(200), [&] { return !client->queue.empty() || !client->alive; });
+                if (client->queue.empty()) continue;
+                out = std::move(client->queue.front());
+                client->queue.pop_front();
+            }
+            if (!sendAll(sock, out.data(), out.size())) client->alive = false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(clients.m);
+            clients.c[ch].reset();
+        }
+#ifdef _WIN32
+        ::shutdown(sock, SD_BOTH);
+#else
+        ::shutdown(sock, SHUT_RDWR);
+#endif
+        CLOSESOCK(sock);
+        commands.join();
+        {
+            std::lock_guard<std::mutex> lock(shared.clientMutex);
+            shared.client[ch].clear();
+            shared.clientGain[ch] = -1;
+            shared.clientRate[ch] = 0;
+        }
+        logLine("%sclient %s disconnected", pre, peerText);
+    }
+}
+
+// The stream: runs while a client is connected or a recording wants it, and
+// hands every block to the clients and the recorder.
+void streamLoop(Receiver &rx, Shared &shared, Clients &clients)
+{
+    const size_t block = 16384;
+    std::vector<float> iq1(block * 2), iq2(block * 2);
+    bool active = false;
+    auto lastWarn = std::chrono::steady_clock::time_point();
+    for (;;) {
+        const std::time_t now = std::time(nullptr);
+        shared.recorder.tick(now);
+        std::string note = shared.recorder.takeNote();
+        if (!note.empty()) logLine("%s", note.c_str());
+        const bool need = clients.any() || shared.recorder.wantsStream(now);
+        try {
+            if (need && !active) {
+                rx.activate();
+                active = true;
+            } else if (!need && active) {
+                rx.deactivate();
+                active = false;
+            }
+        } catch (const std::exception &e) {
+            logLine("ERROR: %s", e.what());
+        }
+        if (!active) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            continue;
+        }
+        const bool dual = rx.dual();
+        int n = rx.read2(iq1.data(), dual ? iq2.data() : nullptr, block, Format::CF32, 200000);
+        if (n == READ_TIMEOUT) continue;
+        if (n == READ_OVERFLOW) {
+            auto t = std::chrono::steady_clock::now();
+            if (t - lastWarn > std::chrono::seconds(5)) logLine("WARNING: samples lost (USB too slow)");
+            lastWarn = t;
+            continue;
+        }
+        if (n <= 0) continue;
+        const double rate = rx.sampleRate();
+        if (auto c = clients.get(0)) c->push(iq1.data(), size_t(n), rate);
+        if (auto c = clients.get(1)) c->push(dual ? iq2.data() : iq1.data(), size_t(n), rate);
+        shared.recorder.write(iq1.data(), dual ? iq2.data() : nullptr, size_t(n), rate, rx.frequency(), rx.frequency2());
+    }
+}
+
+// Where recordings go by default: "recordings" next to the settings file's
+// folder (C:\radio\RSR200\config -> C:\radio\RSR200\recordings), else here.
+std::string defaultRecordDir(const ConfigFile &cfg)
+{
+    std::string p = cfg.path;
+    size_t slash = p.find_last_of("/\\");
+    if (p.empty() || slash == std::string::npos) return "recordings";
+    std::string dir = p.substr(0, slash);
+    size_t up = dir.find_last_of("/\\");
+    std::string last = up == std::string::npos ? dir : dir.substr(up + 1);
+    for (auto &c : last) c = char(std::tolower(uint8_t(c)));
+    if (last == "config" && up != std::string::npos) dir = dir.substr(0, up);
+    return dir + (p.find('\\') != std::string::npos ? "\\recordings" : "/recordings");
+}
+
 
 int main(int argc, char **argv)
 {
@@ -439,7 +727,7 @@ int main(int argc, char **argv)
 #else
     std::signal(SIGPIPE, SIG_IGN); // a client that goes away must not end the server
 #endif
-    Shared shared;
+    static Shared shared; // static: the port threads outlive main's scope in the tests
     shared.autoInput = argOf(args, "input1").empty() && argOf(args, "antenna").empty();
     if (!argOf(args, "auto_input").empty()) shared.autoInput = argOf(args, "auto_input") == "true";
     {
@@ -449,22 +737,33 @@ int main(int argc, char **argv)
             shared.digitalGainDb = std::atof(dg.c_str());
         }
     }
+    shared.recorder.setDir(argOf(args, "record_dir").empty() ? defaultRecordDir(cfg) : argOf(args, "record_dir"));
+    if (!argOf(args, "record_channels").empty()) shared.recorder.setChannels(argOf(args, "record_channels"));
+    if (!argOf(args, "record_minutes").empty()) shared.recorder.setMinutes(argOf(args, "record_minutes"));
+    if (!argOf(args, "record_start").empty()) {
+        std::string e = shared.recorder.setStartAt(argOf(args, "record_start"));
+        if (!e.empty()) logLine("WARNING: record_start: %s", e.c_str());
+        else logLine("recording scheduled for %s", shared.recorder.startAt().c_str());
+    }
 
-    std::unique_ptr<Receiver> rx;
+    static std::unique_ptr<Receiver> rx;
     try {
-        std::string index = argOf(args, "usb_index");
-        auto transport = openUsb(argOf(args, "serial"), index.empty() ? 0 : std::atoi(index.c_str()), argOf(args, "ftdi_dll"));
+        auto transport = openTransport(args);
         rx.reset(new Receiver(std::move(transport), args, receiverLog));
     } catch (const std::exception &e) {
         logLine("ERROR: %s", e.what());
         return 1;
     }
-    logLine("RSR200 serial %04u, firmware %s", unsigned(rx->serial()), rx->firmwareText().c_str());
+    logLine("RSR200 serial %04u, firmware %s, %s", unsigned(rx->serial()), rx->firmwareText().c_str(), rx->connection().c_str());
 
     shared.listen = opt.address + ":" + std::to_string(opt.port);
+    // The second port, for channel 2 of two receivers: port2=<port> (default main port + 1, off = none)
+    const std::string p2 = argOf(args, "port2");
+    const int port2 = p2 == "off" || p2 == "0" ? 0 : p2.empty() ? opt.port + 1 : std::atoi(p2.c_str());
+    if (port2 > 0) shared.listen2 = opt.address + ":" + std::to_string(port2);
 
     // Control port for the panel and other tools, next to the rtl_tcp client
-    std::unique_ptr<ControlServer> control;
+    static std::unique_ptr<ControlServer> control;
     const std::string cport = argOf(args, "control_port");
     if (cport != "off" && cport != "0" && cport != "false") {
         int p = cport.empty() ? CONTROL_DEFAULT_PORT : std::atoi(cport.c_str());
@@ -483,93 +782,24 @@ int main(int argc, char **argv)
         }
     }
 
-    socket_t listener = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    socket_t listener = listenOn(opt.address, opt.port);
     if (listener == BAD_SOCKET) {
-        logLine("ERROR: socket() failed");
-        return 1;
-    }
-    int yes = 1;
-    ::setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
-    sockaddr_in addr;
-    std::memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(uint16_t(opt.port));
-    if (::inet_pton(AF_INET, opt.address.c_str(), &addr.sin_addr) != 1) {
-        logLine("ERROR: invalid address %s", opt.address.c_str());
-        return 1;
-    }
-    if (::bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || ::listen(listener, 1) != 0) {
         logLine("ERROR: cannot listen on %s:%d (is another rtl_tcp server running?)", opt.address.c_str(), opt.port);
         return 1;
     }
     logLine("listening on %s:%d - in welle.io choose rtl_tcp with this address and port", opt.address.c_str(), opt.port);
-
-    for (;;) {
-        sockaddr_in peer;
-        socklen_t peerLen = sizeof(peer);
-        socket_t client = ::accept(listener, reinterpret_cast<sockaddr *>(&peer), &peerLen);
-        if (client == BAD_SOCKET) continue;
-        char peerText[64] = "?";
-        ::inet_ntop(AF_INET, &peer.sin_addr, peerText, sizeof(peerText));
-        logLine("client %s connected", peerText);
-        ::setsockopt(client, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&yes), sizeof(yes));
-
-        uint8_t header[12] = {'R', 'T', 'L', '0'};
-        putBe32(header + 4, TUNER_R820T);
-        putBe32(header + 8, R820T_GAIN_COUNT);
-        {
-            std::lock_guard<std::mutex> lock(shared.clientMutex);
-            shared.client = peerText;
+    static Clients clients;
+    if (port2 > 0) {
+        socket_t l2 = listenOn(opt.address, port2);
+        if (l2 == BAD_SOCKET) {
+            logLine("WARNING: cannot listen on %s:%d for channel 2 (port2=off turns it off)", opt.address.c_str(), port2);
+            shared.listen2.clear();
+        } else {
+            logLine("channel 2 (two receivers) on %s:%d", opt.address.c_str(), port2);
+            std::thread([l2]() { servePort(*rx, shared, clients, l2, 1); }).detach();
         }
-        Session session(*rx, shared);
-        session.setRate(2.048e6);
-        std::atomic<bool> alive{sendAll(client, header, sizeof(header))};
-
-        std::thread commands([&]() {
-            uint8_t c[5];
-            while (alive && recvAll(client, c, sizeof(c))) session.command(c[0], be32(c + 1));
-            alive = false;
-        });
-
-        try {
-            rx->activate();
-            const size_t block = 16384;
-            std::vector<float> iq(block * 2);
-            std::vector<uint8_t> out;
-            while (alive) {
-                int n = rx->read(iq.data(), block, Format::CF32, 200000);
-                if (n == READ_TIMEOUT) continue;
-                if (n == READ_OVERFLOW) {
-                    logLine("WARNING: samples lost (USB or client too slow)");
-                    continue;
-                }
-                if (n <= 0) continue;
-                size_t m = 0;
-                const float *res = session.resampler.process(iq.data(), size_t(n), m);
-                session.toU8(res, m, out);
-                if (!sendAll(client, out.data(), out.size())) alive = false;
-            }
-        } catch (const std::exception &e) {
-            logLine("ERROR: %s", e.what());
-            alive = false;
-        }
-        try {
-            rx->deactivate();
-        } catch (...) {
-        }
-#ifdef _WIN32
-        ::shutdown(client, SD_BOTH);
-#else
-        ::shutdown(client, SHUT_RDWR);
-#endif
-        CLOSESOCK(client);
-        commands.join();
-        {
-            std::lock_guard<std::mutex> lock(shared.clientMutex);
-            shared.client.clear();
-            shared.clientGain = -1;
-            shared.clientRate = 0;
-        }
-        logLine("client %s disconnected", peerText);
     }
+    std::thread([]() { streamLoop(*rx, shared, clients); }).detach();
+    servePort(*rx, shared, clients, listener, 0);
+    return 0;
 }

@@ -344,6 +344,76 @@ static void testControlProfiles()
     std::remove(path);
 }
 
+// The second port (channel 2 of two receivers) and an IQ recording
+static void testSecondPortAndRecording(int port2, int cport, const std::string &recDir)
+{
+    socket_t s2 = connectTo(port2);
+    CHECK(s2 != BAD_SOCKET);
+    if (s2 == BAD_SOCKET) return;
+    uint8_t header[12];
+    CHECK(recvAll(s2, header, sizeof(header)));
+    CHECK(std::memcmp(header, "RTL0", 4) == 0);
+    sendCmd(s2, 0x01, 7100000);
+    std::vector<uint8_t> data(65536);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(recvAll(s2, data.data(), data.size()));
+    {
+        std::lock_guard<std::mutex> lock(gFake->m);
+        CHECK(gFake->dspMode == DSP_SEPARATE && (gFake->portMode & 0x10));
+        CHECK(gFake->lo2 == 7100000 && gFake->lo1 == 6070000);
+    }
+    socket_t c = connectTo(cport);
+    CHECK(c != BAD_SOCKET);
+    readUntil(c, "RSR200 ");
+    sendText(c, "get dual_streams client2 frequency2\n");
+    CHECK(readUntil(c, "state dual_streams=") == "state dual_streams=true");
+    CHECK(readUntil(c, "state client2=").compare(0, 23, "state client2=127.0.0.1") == 0);
+    CHECK(readUntil(c, "state frequency2=") == "state frequency2=7100000");
+    CHECK(readUntil(c, "ok") == "ok");
+
+    sendText(c, "set record_dir=" + recDir + "\n");
+    CHECK(readUntil(c, "ok") == "ok");
+    sendText(c, "set record_channels=both\n");
+    CHECK(readUntil(c, "ok") == "ok");
+    sendText(c, "set record=true\n");
+    CHECK(readUntil(c, "ok") == "ok");
+    for (int i = 0; i < 6; i++) { recvAll(s2, data.data(), data.size()); std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
+    sendText(c, "get record_file\n");
+    std::string f = readUntil(c, "state record_file=");
+    CHECK(f.find("RSR200_") != std::string::npos && f.find("kHz_RF.wav") != std::string::npos);
+    readUntil(c, "ok");
+    sendText(c, "set record=false\n");
+    CHECK(readUntil(c, "ok") == "ok");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const std::string files = f.substr(std::string("state record_file=").size());
+    const size_t bar = files.find('|');
+    CHECK(bar != std::string::npos);
+    const std::string path1 = files.substr(0, bar), path2 = bar == std::string::npos ? std::string() : files.substr(bar + 1);
+    FILE *fp = std::fopen(path1.c_str(), "rb");
+    CHECK(fp != nullptr);
+    if (fp) {
+        uint8_t h[44];
+        CHECK(std::fread(h, 1, 44, fp) == 44);
+        CHECK(std::memcmp(h, "RIFF", 4) == 0 && std::memcmp(h + 8, "WAVE", 4) == 0);
+        const uint32_t riff = uint32_t(h[4]) | uint32_t(h[5]) << 8 | uint32_t(h[6]) << 16 | uint32_t(h[7]) << 24;
+        std::fseek(fp, 0, SEEK_END);
+        const long len = std::ftell(fp);
+        CHECK(len > 100000 && riff + 8 == uint32_t(len)); // the header has the final length
+        CHECK(h[22] == 2 && h[34] == 16);                  // stereo, 16 bit
+        std::fclose(fp);
+    }
+    // Channel 2's file has its own frequency in the name
+    CHECK(path1.find("_6070kHz_RF.wav") != std::string::npos);
+    CHECK(path2.find("RSR200-CH2_") != std::string::npos && path2.find("_7100kHz_RF.wav") != std::string::npos);
+    fp = std::fopen(path2.c_str(), "rb");
+    CHECK(fp != nullptr);
+    if (fp) std::fclose(fp);
+    std::remove(path1.c_str());
+    std::remove(path2.c_str());
+    CLOSESOCK(c);
+    CLOSESOCK(s2);
+}
+
 int main()
 {
     testResampler();
@@ -351,11 +421,11 @@ int main()
     const int port = 41234;
     std::thread server([&]() {
         std::string p = std::to_string(port);
-        char a0[] = "rsr200_server", a1[] = "-p", a3[] = "config=none", a4[] = "control_port=41235";
+        char a0[] = "rsr200_server", a1[] = "-p", a3[] = "config=none", a4[] = "control_port=41235", a5[] = "port2=41236";
         std::vector<char> a2(p.begin(), p.end());
         a2.push_back(0);
-        char *argv[] = {a0, a1, a2.data(), a3, a4, nullptr};
-        rsr200_server_main(5, argv);
+        char *argv[] = {a0, a1, a2.data(), a3, a4, a5, nullptr};
+        rsr200_server_main(6, argv);
     });
     server.detach();
 
@@ -413,6 +483,7 @@ int main()
         std::lock_guard<std::mutex> lock(gFake->m);
         CHECK(gFake->lo == 6070000 && (gFake->switches & SW_ADC1_VHF) == 0);
     }
+    testSecondPortAndRecording(41236, 41235, ".");
     CLOSESOCK(s);
 
     std::printf(failures ? "%d FAILURE(S)\n" : "all tests passed\n", failures);
