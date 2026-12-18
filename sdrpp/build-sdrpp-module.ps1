@@ -48,7 +48,7 @@ if (Test-Path $mod) { Remove-Item -Recurse -Force $mod }
 Copy-Item -Recurse (Join-Path $here "rsr200_source") $mod
 $common = Join-Path $mod "common"
 if (-not (Test-Path $common)) { [void][System.IO.Directory]::CreateDirectory($common) }
-foreach ($f in "Receiver.hpp", "Receiver.cpp", "UsbTransport.cpp", "Transport.hpp", "FTD3XXLoader.hpp", "FTD3XXLoader.cpp", "RSR200Protocol.hpp", "Version.hpp",
+foreach ($f in "Receiver.hpp", "Receiver.cpp", "UsbTransport.cpp", "LanTransport.cpp", "Transport.hpp", "FTD3XXLoader.hpp", "FTD3XXLoader.cpp", "RSR200Protocol.hpp", "Version.hpp",
              "ControlServer.hpp", "ControlServer.cpp", "ConfigFile.hpp", "ConfigFile.cpp", "PanelPage.hpp") {
     Copy-Item (Join-Path $root "src\$f") $common
 }

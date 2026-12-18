@@ -1,6 +1,6 @@
 // Control port for external tools (the RSR200 control panel, scripts): a small
 // TCP server that lets them read and change the receiver's settings while a
-// program streams from it. rsr200_tcp and the SoapySDR driver host the same
+// program streams from it. rsr200_server and the SoapySDR driver host the same
 // class, so a tool works with both. Protocol: docs/control-protocol.md.
 //
 // On the same port: raw text lines (telnet, scripts), and HTTP for browsers:
@@ -32,7 +32,7 @@ constexpr int CONTROL_DEFAULT_PORT = 55590;
 class ControlServer {
 public:
     struct Host {
-        std::string name;                   // greeting host=..., e.g. "rsr200_tcp", "onair"
+        std::string name;                   // greeting host=..., e.g. "rsr200_server", "onair"
         std::function<Args()> state;        // every key with its current value, "control" included
         // Applies one key; returns "" on success, else the reason it was refused.
         std::function<std::string(const std::string &key, const std::string &value)> set;
@@ -79,6 +79,7 @@ private:
     // Profile keys of set; 'handled' false for any other key.
     std::string setProfile(const std::string &key, const std::string &value, bool &handled);
     std::string applyProfile(const std::string &name);
+    void autoBand(Args &state); // loads the band profile of the frequency (state: currentState())
     void snapshotProfile(const Args &hostState);
     const ConfigFile &profileFile(bool reload);
 
@@ -101,7 +102,9 @@ private:
     std::atomic<bool> _changed{false};
 
     // Profiles, guarded by _stateMutex
+    void saveLan(const std::string &value);
     std::string _activeProfile;
+    std::string _bandProfile; // the band profile loaded by autoBand, "" outside every band
     Args _profileSnapshot; // the profile's keys as the host reported them after loading or saving
     ConfigFile _cfg;
     std::chrono::steady_clock::time_point _cfgReadAt;
@@ -114,6 +117,10 @@ private:
 Args receiverControlState(Receiver &rx);
 // Writes one of the writable keys to the Receiver; "" or the error.
 std::string receiverControlSet(Receiver &rx, const std::string &key, const std::string &value);
+// Moves the Receiver to LAN (lan = "<ip>[:port]") or USB (lan = "off" or "usb")
+// while it runs: the "lan" key of the control port. openArgs: the arguments the
+// receiver was opened with (serial, usb_index, ftdi_dll). "" or the error.
+std::string receiverRelink(Receiver &rx, const std::string &lan, Args openArgs);
 // Writable keys (antenna, input1, ...), as receiverControlSet takes them.
 const std::vector<std::string> &receiverControlKeys();
 // What a profile saves of a Receiver, in the order it is applied.

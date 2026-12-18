@@ -206,7 +206,7 @@ ConfigFile parseConfig(const std::string &text, const std::string &program)
     ConfigFile cfg;
     cfg.section = program;
     ConfigValues common, own;
-    std::string commonProfile, ownProfile;
+    std::string commonProfile, ownProfile, commonBandAuto, ownBandAuto;
     enum { Common, Own, Profile, Other } where = Common; // lines before the first section apply everywhere
     std::string profileKey;
     int lineNo = 0;
@@ -237,10 +237,12 @@ ConfigFile parseConfig(const std::string &text, const std::string &program)
         switch (where) {
         case Common:
             if (l.key == "profile") commonProfile = l.value;
+            else if (l.key == "band_auto") commonBandAuto = l.value;
             else common[l.key] = l.value;
             break;
         case Own:
             if (l.key == "profile") ownProfile = l.value;
+            else if (l.key == "band_auto") ownBandAuto = l.value;
             else own[l.key] = l.value;
             break;
         case Profile: cfg.profileValues[profileKey][l.key] = l.value; break;
@@ -248,17 +250,41 @@ ConfigFile parseConfig(const std::string &text, const std::string &program)
         }
     }
     cfg.startupProfile = ownProfile.empty() ? commonProfile : ownProfile;
+    cfg.bandAuto = ownBandAuto.empty() ? commonBandAuto : ownBandAuto;
     cfg.values = common;
     if (!cfg.startupProfile.empty()) {
         ConfigValues pv;
         if (findProfile(cfg, cfg.startupProfile, pv, &cfg.loadedProfile)) {
-            for (const auto &kv : pv) cfg.values[kv.first] = kv.second;
+            for (const auto &kv : pv)
+                if (kv.first != "band") cfg.values[kv.first] = kv.second; // band is for the panel, not the receiver
         } else {
             cfg.warnings.push_back("profile \"" + cfg.startupProfile + "\" not found");
         }
     }
     for (const auto &kv : own) cfg.values[kv.first] = kv.second;
     return cfg;
+}
+
+bool parseBand(const std::string &text, double &loHz, double &hiHz)
+{
+    std::string t = lower(trim(text));
+    double unit = 1e6;
+    if (t.size() > 3 && t.compare(t.size() - 3, 3, "khz") == 0) { unit = 1e3; t = trim(t.substr(0, t.size() - 3)); }
+    else if (t.size() > 3 && t.compare(t.size() - 3, 3, "mhz") == 0) t = trim(t.substr(0, t.size() - 3));
+    for (auto &c : t)
+        if (c == ',') c = '.';
+    const size_t dash = t.find('-', 1);
+    if (dash == std::string::npos) return false;
+    char *end = nullptr;
+    const std::string a = trim(t.substr(0, dash)), b = trim(t.substr(dash + 1));
+    const double lo = std::strtod(a.c_str(), &end);
+    if (a.empty() || *end) return false;
+    const double hi = std::strtod(b.c_str(), &end);
+    if (b.empty() || *end) return false;
+    if (!(lo >= 0 && hi > lo && hi * unit <= 1e9)) return false;
+    loHz = lo * unit;
+    hiHz = hi * unit;
+    return true;
 }
 
 bool findProfile(const ConfigFile &cfg, const std::string &name, ConfigValues &values, std::string *realName)

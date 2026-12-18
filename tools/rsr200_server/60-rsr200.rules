@@ -1,5 +1,5 @@
 # Lets the logged-in user open the RSR200's FTDI FT601 USB 3.0 bridge (D3XX),
-# so rsr200_tcp and the SoapySDR driver run without root.
+# so rsr200_server and the SoapySDR driver run without root.
 # Install: sudo cp 60-rsr200.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules
 # then replug the RSR200. If `lsusb` shows other IDs for it, add them here.
 SUBSYSTEM=="usb", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="601e", MODE="0660", TAG+="uaccess"

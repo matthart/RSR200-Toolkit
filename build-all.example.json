@@ -1,13 +1,11 @@
 {
+    "Root": "C:\\radio\\RSR200",
     "OnAir": "C:\\radio\\OnAir",
     "Msys2": "C:\\msys64",
     "SDRangel": "C:\\radio\\SDRangel",
     "FoxSDR": "C:\\radio\\FoxSDR",
-    "Settings": "C:\\radio\\RSR200_CONFIG",
-    "FtdiDll": "C:\\radio\\RSR200_CONFIG\\FTD3XXWU.dll",
     "SDRpp": "C:\\radio\\sdrpp_windows_x64",
     "Vcpkg": "C:\\vcpkg",
     "SdrppRef": "master",
-    "RtlTcp": "C:\\radio\\RSR200_CONFIG",
     "WelleIo": "C:\\radio\\welle.io"
 }

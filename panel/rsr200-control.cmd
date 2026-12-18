@@ -1,16 +1,16 @@
 @echo off
-rem Opens the RSR200 control panel: rsr200_panel.exe if it is next to this file,
+rem Opens the RSR200 control panel: rsr200_control.exe if it is next to this file,
 rem else Edge or Chrome as a small app window. The pin button keeps it on top.
 rem Optional argument: the control port, default 55590.
-rem   rsr200-panel.cmd [port]
+rem   rsr200-control.cmd [port]
 setlocal
 set PORT=%~1
 if "%PORT%"=="" set PORT=55590
 set URL=http://127.0.0.1:%PORT%/
 set ARGS=--app=%URL% --window-size=420,820
 
-if exist "%~dp0rsr200_panel.exe" (
-  start "" "%~dp0rsr200_panel.exe" %PORT%
+if exist "%~dp0rsr200_control.exe" (
+  start "" "%~dp0rsr200_control.exe" %PORT%
   exit /b 0
 )
 

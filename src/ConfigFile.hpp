@@ -52,6 +52,7 @@ struct ConfigFile {
     std::map<std::string, ConfigValues> profileValues; // by lower-case name
     std::string startupProfile;        // "profile =" for this program, as written there; "" = none
     std::string loadedProfile;         // the profile's name as in its section header, "" if none was loaded
+    std::string bandAuto;              // "band_auto =" for this program ("false" turns band profiles off), "" = not set
 };
 
 // The file name the driver uses, from the config argument, RSR200_CONFIG or the
@@ -77,6 +78,10 @@ ConfigFile loadConfig(const std::string &path, const std::string &section = std:
 ConfigValues mergeConfig(const ConfigValues &args, const ConfigFile &cfg, std::string &added);
 
 // --- Profiles ---------------------------------------------------------------
+
+// Band profiles: "band = 3.5-3.8" in a profile (MHz) loads it by itself when the
+// program tunes into that range. True and the range in Hz if 'text' is one.
+bool parseBand(const std::string &text, double &loHz, double &hiHz);
 
 // "" if 'name' can be a profile name, else why not (empty, too long, or one of # ; | [ ] =).
 std::string checkProfileName(const std::string &name);

@@ -8,6 +8,7 @@
 #include "RSR200Protocol.hpp"
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,11 +34,21 @@ public:
     virtual void stop() = 0;
     virtual bool write(const Bytes &command, std::string &error) = 0;
     virtual std::string describe() const = 0;
+    // The interface byte of "Datenübertragung": USB, or LAN for the TCP link
+    virtual uint8_t interfaceId() const { return IF_USB; }
 };
 
 // FTDI D3XX USB transport. Throws std::runtime_error when the device cannot be opened.
 // ftdiDll: empty = FTD3XXWU.dll, then FTD3XX.dll.
 std::unique_ptr<Transport> openUsb(const std::string &serial, int index, const std::string &ftdiDll);
+
+// LAN transport: the RSR200's TCP server. address = "host" or "host:port"
+// (default 192.168.1.10:55557). Throws std::runtime_error when it can't connect.
+std::unique_ptr<Transport> openLan(const std::string &address);
+
+// LAN when args has lan=<ip>[:port] (or lan=on for the default address), else USB
+// (serial, usb_index, ftdi_dll).
+std::unique_ptr<Transport> openTransport(const std::map<std::string, std::string> &args);
 
 // Lists FT60x devices. Throws std::runtime_error when no FTDI D3XX library loads.
 std::vector<UsbDeviceInfo> listUsb(const std::string &ftdiDll);

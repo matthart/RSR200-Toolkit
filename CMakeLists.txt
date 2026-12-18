@@ -26,6 +26,7 @@ SOAPY_SDR_MODULE_UTIL(
         src/SoapyRSR200.cpp
         src/Receiver.cpp
         src/UsbTransport.cpp
+        src/LanTransport.cpp
         src/FTD3XXLoader.cpp
         src/ConfigFile.cpp
         src/ControlServer.cpp
@@ -48,7 +49,7 @@ endif()
 option(RSR200_BUILD_TESTS "Build the tests against a simulated RSR200" OFF)
 if(RSR200_BUILD_TESTS)
     enable_testing()
-    add_executable(test_rsr200 tests/test_rsr200.cpp src/SoapyRSR200.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp src/ControlServer.cpp)
+    add_executable(test_rsr200 tests/test_rsr200.cpp src/SoapyRSR200.cpp src/Receiver.cpp src/LanTransport.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp src/ControlServer.cpp)
     target_include_directories(test_rsr200 PRIVATE src)
     rsr200_embed_panel(test_rsr200)
     target_include_directories(test_rsr200 PRIVATE ${SoapySDR_INCLUDE_DIRS})
@@ -59,13 +60,13 @@ if(RSR200_BUILD_TESTS)
         target_link_libraries(test_rsr200 ws2_32)
     endif()
     add_test(NAME rsr200 COMMAND test_rsr200)
-    # rsr200_tcp (tools/rsr200_tcp) against the simulated receiver
-    add_executable(test_rsr200_tcp tests/test_rsr200_tcp.cpp src/Receiver.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp src/ControlServer.cpp)
-    target_include_directories(test_rsr200_tcp PRIVATE src)
-    rsr200_embed_panel(test_rsr200_tcp)
-    target_link_libraries(test_rsr200_tcp Threads::Threads ${CMAKE_DL_LIBS})
+    # rsr200_server (tools/rsr200_server) against the simulated receiver
+    add_executable(test_rsr200_server tests/test_rsr200_server.cpp src/Receiver.cpp src/LanTransport.cpp src/FTD3XXLoader.cpp src/ConfigFile.cpp src/ControlServer.cpp)
+    target_include_directories(test_rsr200_server PRIVATE src)
+    rsr200_embed_panel(test_rsr200_server)
+    target_link_libraries(test_rsr200_server Threads::Threads ${CMAKE_DL_LIBS})
     if(WIN32)
-        target_link_libraries(test_rsr200_tcp ws2_32)
+        target_link_libraries(test_rsr200_server ws2_32)
     endif()
-    add_test(NAME rsr200_tcp COMMAND test_rsr200_tcp)
+    add_test(NAME rsr200_server COMMAND test_rsr200_server)
 endif()

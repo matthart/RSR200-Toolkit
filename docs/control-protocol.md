@@ -6,7 +6,7 @@ it. Two programs offer it, with the same protocol, so a tool works with both:
 
 | Host | When | `host=` |
 |---|---|---|
-| `rsr200_tcp` (rtl_tcp server, Windows and Linux) | always on, unless `control_port=off` | `rsr200_tcp` |
+| `rsr200_server` (rtl_tcp server, Windows and Linux) | always on, unless `control_port=off` | `rsr200_server` |
 | the SoapySDR driver inside OnAir, SDRangel, FoxSDR... | while the receiver is open, unless `control_port=off` | the program, e.g. `onair` |
 
 Only one program can hold the RSR200 at a time, so both listen on the same
@@ -36,7 +36,7 @@ The code is `src/ControlServer.hpp/.cpp`, without SoapySDR, for both hosts.
 ## Lines from the server
 
 ```
-RSR200 1 host=rsr200_tcp version=1.2.0     greeting, once, first line
+RSR200 1 host=rsr200_server version=1.2.0     greeting, once, first line
 state <key>=<value>                        a value; after the greeting all of them,
                                            later each change, to every client
 ok                                         the last command worked
@@ -77,7 +77,7 @@ host program is in charge (the driver's "Control" setting is "This
 program", key `control=host`; "External panel" is `control=external`): every `set`
 is refused with `error control=host`, and a panel should grey out its controls
 but keep showing the values. `control` itself is read-only for clients; only
-the host program switches it. `rsr200_tcp` is always `external`: it has no
+the host program switches it. `rsr200_server` is always `external`: it has no
 controls of its own.
 
 ## Keys
@@ -89,7 +89,7 @@ Writable (as in the driver's settings, see README):
 | `antenna` | `HF1`, `VHF` (channel 1), `HF2` (channel 2 alone) |
 | `input1` | `hf1`, `vhf` |
 | `input2` | `ch1` (channel 1's input), `hf2` |
-| `dsp_mode` | `parallel`, `serial_lower`, `serial_upper`, `diversity`, `separate` |
+| `dsp_mode` | `parallel`, `serial_lower`, `serial_upper`, `diversity`, `separate`, `dual` (two receivers: channel 1 and channel 2 each with its own input, ATT and frequency, two streams) |
 | `div_magnitude` | 0 .. 8, weight of channel 2 in the diversity sum |
 | `div_phase` | -180 .. 180 degrees, phase of channel 2 in the sum |
 | `ant1`, `ant2` | `off`, `12v`, `rla4` (antenna control of HF1/VHF, HF2) |
@@ -103,6 +103,7 @@ Writable (as in the driver's settings, see README):
 | `gps_control` | `true`: GPS disciplines the clock |
 | `bits` | `auto`, `16`, `24` on USB |
 | `iq_swap` | `true`, `false` |
+| `lan` | `off` (USB) or the RSR200's address, `<ip>[:port]`: moves the running receiver to that link and saves `lan` in the program's section of rsr200.conf. Takes a few seconds; on failure the receiver stays where it was and the error says so |
 | `packets_reset` | any value: sets `packets`, `packets_lost`, `packets_dropped` back to 0 (write-only) |
 
 Read-only:
@@ -115,11 +116,14 @@ Read-only:
 | `link` | `usb` or `lan` |
 | `address` | the RSR200's IP address with `link=lan`, else empty |
 | `frequency` | Hz, as the host program set it |
+| `frequency2` | Hz of channel 2 with `dsp_mode=dual` (else the same as `frequency`) |
+| `dual_streams` | `true` when the host can deliver two streams (SoapySDR channels 0 and 1, or `rsr200_server`'s second port): the panel offers Two receivers only then |
 | `sample_rate`, `rate_actual` | Hz the RSR200 delivers (the same value) |
 | `decimation` | ADC clock / sample rate, e.g. `64` |
 | `channels` | channels on USB, `1` or `2` |
 | `att` | dB, attenuator of the delivered channel |
 | `packets`, `packets_lost`, `packets_dropped` | USB packets received, lost on the way (counter gaps), dropped because the program read too slowly |
+| `level2` | as `level`, for channel 2 with `dsp_mode=dual` |
 | `level` | power of the delivered I/Q in dBFS (0 = full scale), averaged over about 64k samples; empty while nothing streams. For a noise bar and a "find the null" sweep of `div_phase`/`div_magnitude`. |
 | `temperature` | °C |
 | `gps_correction` | clock correction from the GPS |
@@ -127,7 +131,7 @@ Read-only:
 | `overload`, `overload1`, `overload2` | `true` while an ADC overloads |
 | `auto_att_active` | `true` while the automatic attenuator is active |
 
-Host-specific keys, `rsr200_tcp`:
+Host-specific keys, `rsr200_server`:
 
 | Key | Meaning |
 |---|---|
@@ -138,8 +142,18 @@ Host-specific keys, `rsr200_tcp`:
 | `clients` | number of rtl_tcp clients, `0` or `1` |
 | `listen` | address:port of the rtl_tcp server, e.g. `127.0.0.1:1234` |
 | `rate_requested` | Hz the rtl_tcp client asked for, empty without a client |
-| `resampling` | `true` when `rsr200_tcp` resamples to `rate_requested` |
+| `resampling` | `true` when `rsr200_server` resamples to `rate_requested` |
 | `client_gain` | dB of tuner gain the client set, empty without one |
+| `listen2` | address:port of the second rtl_tcp port (channel 2 of two receivers), empty when off |
+| `client2`, `rate_requested2` | as `client` and `rate_requested`, for the second port |
+| `record` | `true` while an IQ recording runs. Writable: `true` starts, `false` stops |
+| `record_channels` | `1`, `2` or `both`. Writable. `2` and `both` record channel 2 with `dsp_mode=dual` |
+| `record_dir` | folder for the WAV files. Writable while no recording runs |
+| `record_start` | local start time of a scheduled recording, `YYYY-MM-DD HH:MM` (`HH:MM` is accepted when writing: the next such time); empty = none. Writable |
+| `record_minutes` | length in minutes, `0` = until stopped. Writable; also ends a recording started by hand |
+| `record_file` | the file(s) being written, `|` between channel 1 and channel 2 |
+| `record_seconds`, `record_bytes` | length and size of the running recording |
+| `record_error` | why the last recording stopped (disk full, folder not writable), else empty |
 
 ### Profiles
 
@@ -153,6 +167,10 @@ Named sets of settings in the settings file `rsr200.conf`, in sections
 | `profiles` | read-only: all names, separated by `\|`, in file order |
 | `profile` | the active profile, empty if none. **Write** a name to load it: its values are set one by one, `antenna` first; `error` names the first key that was refused, the others are still set. |
 | `profile_dirty` | read-only: `true` once a setting differs from the active profile |
+| `profile_bands` | `NAME=RANGE\|...` of the profiles that have a band (`band = 3.5-3.8`, MHz). Read-only. |
+| `profile_band` | **Write** `NAME\|3.5-3.8` to give a profile a band, `NAME\|` to take it away. |
+| `band_auto` | `true`: while `control=external`, tuning into a profile's band loads that profile once (the narrowest band wins). **Write** `false` to turn it off for this program (written as `band_auto = false` into its section). |
+| `band_profile` | the band profile loaded by the frequency, empty outside every band. Read-only. |
 | `profile_startup` | the profile this program loads at start. **Write** a name to change it (written as `profile = NAME` into the program's section), or nothing (`set profile_startup=`) for none. |
 | `profile_save` | write-only: saves the current settings under this name (new, or replaces it) and makes it active |
 | `profile_rename` | write-only: `old\|new` |
@@ -164,7 +182,7 @@ host's profile keys: for the receiver `input1`, `input2`, `dsp_mode`,
 `div_magnitude`, `div_phase`, `ant1`, `ant2`, `rla4_dir1`, `rla4_dir2`,
 `gain1`, `gain2`, `vhf_preamp`, `auto_att_hold`, `auto_att`, `gps_control`,
 `iq_swap` (not the ADC clock or sample width, which follow the program's sample
-rate); `rsr200_tcp` adds `auto_input` and `digital_gain`. Saving rewrites
+rate); `rsr200_server` adds `auto_input` and `digital_gain`. Saving rewrites
 only that profile's section; comments and the rest of the file stay.
 
 A tool should ignore keys it does not know: later versions add keys, and the
@@ -174,7 +192,7 @@ greeting's number goes up only for changes that break existing tools.
 
 ```
 $ ncat 127.0.0.1 55590
-RSR200 1 host=rsr200_tcp version=1.2.0
+RSR200 1 host=rsr200_server version=1.2.0
 state address=
 state ant1=off
 state antenna=VHF

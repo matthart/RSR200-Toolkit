@@ -145,8 +145,9 @@ Args receiverControlState(Receiver &rx)
     std::snprintf(b, sizeof(b), "%+d", int(std::lround(rx.gain())));
     s["att"] = b;
     for (const char *k : {"temperature", "gps_correction", "gps_locked", "overload", "overload1", "overload2", "auto_att_active",
-                          "level", "packets", "decimation", "channels"})
+                          "level", "level2", "packets", "decimation", "channels"})
         s[k] = rx.readSensor(k);
+    s["frequency2"] = rx.readSetting("frequency2"); // channel 2's own frequency with dsp_mode=dual
     s["packets_lost"] = rx.readSensor("lost_packets");
     s["packets_dropped"] = rx.readSensor("dropped_packets");
     // The USB transport describes itself as "USB ..."; a LAN one as "LAN <address>[:port]".
@@ -155,11 +156,40 @@ Args receiverControlState(Receiver &rx)
         s["link"] = "lan";
         std::string a = c.substr(4);
         s["address"] = a.substr(0, a.find_first_of(" :"));
+        const std::string hp = a.substr(0, a.find(' '));
+        s["lan"] = hp.size() > 6 && hp.compare(hp.size() - 6, 6, ":55557") == 0 ? hp.substr(0, hp.size() - 6) : hp;
     } else {
         s["link"] = "usb";
         s["address"] = "";
+        s["lan"] = "off";
     }
     return s;
+}
+
+std::string receiverRelink(Receiver &rx, const std::string &lan, Args openArgs)
+{
+    std::string v = lan;
+    for (auto &ch : v) ch = char(std::tolower(uint8_t(ch)));
+    const bool usb = v.empty() || v == "off" || v == "usb" || v == "false";
+    const std::string now = rx.connection();
+    if (usb && now.compare(0, 4, "LAN ") != 0) return ""; // already on USB
+    openArgs["lan"] = usb ? "off" : lan;
+    std::unique_ptr<Transport> t;
+    try {
+        t = openTransport(openArgs);
+    } catch (const std::exception &e) {
+        std::string m = e.what();
+        if (m.compare(0, 8, "RSR200: ") == 0) m = m.substr(8);
+        return m + " (still on " + now + ")";
+    }
+    try {
+        rx.replaceTransport(std::move(t));
+    } catch (const std::exception &e) {
+        std::string m = e.what();
+        if (m.compare(0, 8, "RSR200: ") == 0) m = m.substr(8);
+        return m;
+    }
+    return "";
 }
 
 std::string receiverControlSet(Receiver &rx, const std::string &key, const std::string &value)
@@ -394,6 +424,17 @@ Args ControlServer::currentState()
                 if (it != s.end() && it->second != kv.second) dirty = true;
             }
         s["profile_dirty"] = dirty ? "true" : "false";
+        // Band profiles: name=range|... of the profiles with "band =", and whether they load by themselves
+        std::string bands;
+        for (const auto &p : cfg.profiles) {
+            auto it = cfg.profileValues.find(lower(p));
+            if (it == cfg.profileValues.end()) continue;
+            auto b = it->second.find("band");
+            if (b != it->second.end() && !b->second.empty()) bands += (bands.empty() ? "" : "|") + p + "=" + b->second;
+        }
+        s["profile_bands"] = bands;
+        s["band_auto"] = lower(cfg.bandAuto) == "false" ? "false" : "true";
+        s["band_profile"] = _bandProfile;
     }
     return s;
 }
@@ -418,6 +459,38 @@ void ControlServer::snapshotProfile(const Args &hostState)
     }
 }
 
+// Band profiles: while the panel is in control, tuning into a profile's band
+// loads that profile once; it stays until the frequency enters another band.
+void ControlServer::autoBand(Args &state)
+{
+    if (_host.configPath.empty() || state["control"] != "external" || state["band_auto"] == "false") return;
+    auto f = state.find("frequency");
+    if (f == state.end() || f->second.empty()) return;
+    const double hz = std::atof(f->second.c_str());
+    const ConfigFile &cfg = profileFile(false);
+    std::string match;
+    double width = 0;
+    for (const auto &p : cfg.profiles) {
+        auto it = cfg.profileValues.find(lower(p));
+        if (it == cfg.profileValues.end()) continue;
+        auto b = it->second.find("band");
+        double lo, hi;
+        // The narrowest band wins where bands overlap
+        if (b != it->second.end() && parseBand(b->second, lo, hi) && hz >= lo && hz <= hi && (match.empty() || hi - lo < width)) {
+            match = p;
+            width = hi - lo;
+        }
+    }
+    if (match.empty()) { _bandProfile.clear(); return; }
+    if (lower(match) == lower(_bandProfile)) return;
+    _bandProfile = match;
+    char mhz[32];
+    std::snprintf(mhz, sizeof(mhz), "%.4f", hz / 1e6);
+    if (_log) _log(LOG_INFO, std::string("tuned to ") + mhz + " MHz: band profile \"" + match + "\"");
+    applyProfile(match);
+    state = currentState();
+}
+
 std::string ControlServer::applyProfile(const std::string &name)
 {
     ConfigValues values;
@@ -430,9 +503,18 @@ std::string ControlServer::applyProfile(const std::string &name)
     for (const auto &k : _host.profileKeys)
         if (values.count(k) && k != "antenna") order.push_back(k);
     for (const auto &kv : values)
-        if (std::find(order.begin(), order.end(), kv.first) == order.end()) order.push_back(kv.first);
+        if (kv.first != "band" && std::find(order.begin(), order.end(), kv.first) == order.end()) order.push_back(kv.first);
+    // A profile is shared by all programs in rsr200.conf: keys of another host
+    // (auto_input and digital_gain of rsr200_server, in OnAir) are left out.
+    Args known;
+    try {
+        known = _host.state();
+    } catch (const std::exception &) {
+    }
     std::string firstError;
     for (const auto &k : order) {
+        if (!known.empty() && !known.count(k) && std::find(_host.profileKeys.begin(), _host.profileKeys.end(), k) == _host.profileKeys.end())
+            continue;
         std::string e = _host.set ? _host.set(k, values[k]) : std::string("not writable");
         if (!e.empty() && firstError.empty()) firstError = k + ": " + e;
     }
@@ -447,10 +529,23 @@ std::string ControlServer::applyProfile(const std::string &name)
     return firstError;
 }
 
+// The link chosen in the panel goes into this program's section, so the next
+// start uses it too ("lan = off" for USB: a [*] line could name LAN).
+void ControlServer::saveLan(const std::string &value)
+{
+    if (_host.configPath.empty() || _host.section.empty()) return;
+    std::string v = value, low = value, text, err;
+    for (auto &ch : low) ch = char(std::tolower(uint8_t(ch)));
+    if (low.empty() || low == "usb" || low == "false") v = "off";
+    readConfigText(_host.configPath, text);
+    if (!writeConfigText(_host.configPath, setSectionKey(text, _host.section, "lan", v), err) && _log)
+        _log(LOG_WARNING, "control port: lan not saved in " + _host.configPath + ": " + err);
+}
+
 std::string ControlServer::setProfile(const std::string &key, const std::string &value, bool &handled)
 {
     handled = key == "profile" || key == "profile_save" || key == "profile_delete" || key == "profile_rename" ||
-              key == "profile_startup";
+              key == "profile_startup" || key == "profile_band" || key == "band_auto";
     if (!handled) return "";
     if (_host.configPath.empty()) return "no settings file, so no profiles";
     if (key == "profile") return applyProfile(value);
@@ -470,6 +565,8 @@ std::string ControlServer::setProfile(const std::string &key, const std::string 
             auto it = s.find(k);
             if (it != s.end() && !it->second.empty()) save[k] = it->second;
         }
+        ConfigValues old;
+        if (findProfile(cfg, value, old) && old.count("band")) save["band"] = old["band"]; // saving keeps the band
         if (!writeConfigText(_host.configPath, setProfileSection(text, value, save), err)) return err;
         _activeProfile = value;
         snapshotProfile(s);
@@ -490,6 +587,25 @@ std::string ControlServer::setProfile(const std::string &key, const std::string 
         if (!writeConfigText(_host.configPath, renameProfileSection(text, real, to), err)) return err;
         if (lower(_activeProfile) == lower(real)) _activeProfile = to;
         if (_log) _log(LOG_INFO, "profile \"" + real + "\" renamed to \"" + to + "\"");
+    } else if (key == "profile_band") { // name|3.5-3.8 (MHz), name| = no band
+        size_t bar = value.find('|');
+        if (bar == std::string::npos) return "name|from-to expected";
+        const std::string name = trim(value.substr(0, bar)), band = trim(value.substr(bar + 1));
+        ConfigValues values;
+        if (!findProfile(cfg, name, values, &real)) return "no profile " + name;
+        double lo, hi;
+        if (!band.empty() && !parseBand(band, lo, hi)) return "band: from-to in MHz, e.g. 3.5-3.8";
+        if (band.empty()) values.erase("band");
+        else values["band"] = band;
+        if (!writeConfigText(_host.configPath, setProfileSection(text, real, values), err)) return err;
+        if (lower(_bandProfile) == lower(real)) _bandProfile.clear(); // check the frequency again
+        if (_log) _log(LOG_INFO, band.empty() ? "profile \"" + real + "\" has no band" : "profile \"" + real + "\" loads in " + band + " MHz");
+    } else if (key == "band_auto") {
+        if (value != "true" && value != "false") return "true or false";
+        if (_host.section.empty()) return "no program section";
+        if (!writeConfigText(_host.configPath, setSectionKey(text, _host.section, "band_auto", value == "false" ? "false" : ""), err)) return err;
+        _bandProfile.clear();
+        if (_log) _log(LOG_INFO, value == "false" ? "band profiles off" : "band profiles on");
     } else { // profile_startup
         if (!value.empty() && !findProfile(cfg, value, dummy, &real)) return "no profile " + value;
         if (_host.section.empty()) return "no program section";
@@ -540,6 +656,7 @@ void ControlServer::pushLoop()
         {
             std::lock_guard<std::mutex> lock(_stateMutex);
             Args now = currentState();
+            autoBand(now);
             for (const auto &kv : now) {
                 auto it = _last.find(kv.first);
                 if (it == _last.end() || it->second != kv.second) lines.push_back("state " + kv.first + "=" + kv.second);
@@ -643,6 +760,7 @@ void ControlServer::handleLine(Client &c, const std::string &raw)
                         e = ex.what();
                     }
                     if (!e.empty()) { err = k + ": " + e; break; }
+                    if (k == "lan") saveLan(v);
                     if (_log) _log(LOG_INFO, "control port " + c.peer + ": " + k + "=" + v);
                 }
             }

@@ -48,6 +48,18 @@ SoapySDR::KwargsList findRSR200(const SoapySDR::Kwargs &givenArgs)
     // Only ftdi_dll matters here; the file is read again (and logged) on open.
     const SoapySDR::Kwargs args = withConfigFile(givenArgs, false);
     SoapySDR::KwargsList results;
+    // LAN (lan=<ip>[:port] in the device args or rsr200.conf): listed without a
+    // probe, because the RSR200 takes only one LAN client and a probe would
+    // throw out a program that streams.
+    const std::string lan = argOf(args, "lan");
+    if (!lan.empty() && lan != "off" && lan != "false") {
+        SoapySDR::Kwargs r;
+        r["driver"] = "rsr200";
+        r["lan"] = lan;
+        r["label"] = "Reuter RSR200 [LAN " + (lan == "on" || lan == "true" ? std::string("192.168.1.10") : lan) + "]";
+        results.push_back(r);
+        return results;
+    }
     std::vector<rsr200::UsbDeviceInfo> devices;
     try {
         devices = rsr200::listUsb(argOf(args, "ftdi_dll"));
@@ -77,7 +89,8 @@ SoapySDR::Device *makeRSR200(const SoapySDR::Kwargs &givenArgs)
     const SoapySDR::Kwargs args = withConfigFile(givenArgs, true, &cfg);
     const std::string serial = argOf(args, "serial");
     const std::string index = argOf(args, "usb_index");
-    auto transport = rsr200::openUsb(serial, index.empty() ? 0 : std::stoi(index), argOf(args, "ftdi_dll"));
+    std::map<std::string, std::string> a(args.begin(), args.end());
+    auto transport = rsr200::openTransport(a);
     return new SoapyRSR200(std::move(transport), args, &cfg);
 }
 

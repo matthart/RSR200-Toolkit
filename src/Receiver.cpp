@@ -16,6 +16,8 @@ namespace {
 
 constexpr size_t RING_PACKETS = 4096;            // 16 MiB of IQ, ~0.1 s at 85 MSps
 constexpr double USB_BUDGET_BYTES_PER_S = 200e6; // above this, "auto" picks 16-bit samples
+constexpr double LAN_BUDGET_BYTES_PER_S = 80e6;  // the same over LAN (1 Gbit/s, about 110 MB/s of IQ at best)
+constexpr double LAN_MAX_BYTES_PER_S = 112e6;
 constexpr int ATT_MIN = 0, ATT_MAX = 35, ATT_ZERO_DB = 7;
 constexpr auto REPLY_TIMEOUT = std::chrono::milliseconds(700);
 constexpr uint64_t PACKETS_TO_SKIP_AFTER_CHANGE = 8;
@@ -67,6 +69,7 @@ Receiver::Receiver(std::unique_ptr<Transport> transport, const Args &args, LogFu
     if (!arg("gps_control").empty()) _gpsControl = toBool(arg("gps_control"));
     if (!arg("iq_swap").empty()) _iqSwap = toBool(arg("iq_swap"));
     if (!arg("frequency").empty()) _frequency = std::stod(arg("frequency"));
+    if (!arg("frequency2").empty()) _frequency2 = std::stod(arg("frequency2"));
 
     _layout = layoutFor(_decimExp, _bitsSetting);
 
@@ -113,6 +116,53 @@ Receiver::Receiver(std::unique_ptr<Transport> transport, const Args &args, LogFu
     for (const char *k : late)
         if (!arg(k).empty()) writeSetting(k, arg(k));
     if (!arg("gain").empty()) setGain(std::stod(arg("gain")));
+}
+
+void Receiver::replaceTransport(std::unique_ptr<Transport> transport)
+{
+    std::lock_guard<std::mutex> lock(_cfgMutex);
+    std::unique_ptr<Transport> old;
+    _transport->stop();
+    {
+        std::lock_guard<std::mutex> tl(_transportMutex);
+        old = std::move(_transport);
+        _transport = std::move(transport);
+    }
+    old.reset(); // closes the old link (LAN: Stream Stop, then the socket)
+    _haveCommandNumber = false;
+    {
+        std::lock_guard<std::mutex> rl(_ringMutex);
+        _ringHead = _ringCount = 0;
+        _slotOffset = 0;
+        _discardPackets = PACKETS_TO_SKIP_AFTER_CHANGE;
+    }
+    const uint64_t before = _packets.load();
+    _transport->start([this](const uint8_t *p) { onPacket(p); },
+                      [this](const std::string &w) { logf(LOG_WARNING, "RSR200: %s", w.c_str()); });
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    bool sentStart = false;
+    while (_packets.load() == before) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            if (sentStart || _transport->interfaceId() != IF_USB)
+                throw std::runtime_error("RSR200: no data on " + _transport->describe());
+            // Back from LAN, USB may be stopped: start it (4.1)
+            send(cmdStreamStartUsb(nextNumber()));
+            sentStart = true;
+            deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    logf(LOG_INFO, "RSR200: now on %s", _transport->describe().c_str());
+    queryVersion();
+    applyAdcClock();
+    applySwitches();
+    applyDataTransfer();
+    applyAttenuator();
+    applyAutoAtt();
+    applyAntennaControl(0);
+    applyAntennaControl(1);
+    if (_dsp == Dsp::Diversity || _dsp == Dsp::Separate) applyMix();
+    applyFrequency();
 }
 
 Receiver::~Receiver()
@@ -261,8 +311,21 @@ void Receiver::queryVersion()
     }
 }
 
+namespace {
+long long steadyMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+constexpr long long OVERLOAD_QUIET_MS = 600;
+} // namespace
+
+void Receiver::quietOverload() { _ovQuietUntilMs = steadyMs() + OVERLOAD_QUIET_MS; }
+bool Receiver::overloadQuiet() const { return steadyMs() < _ovQuietUntilMs.load(); }
+
 void Receiver::applyAdcClock()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     Reply r;
     const unsigned want = _adcClock10;
     const bool off = !_gpsControl;
@@ -284,16 +347,19 @@ Layout Receiver::layoutFor(unsigned decimExp, const std::string &bits) const
     else {
         Layout wide = l;
         wide.bits16 = false;
-        l.bits16 = rateFor(decimExp) * wide.bytesPerFrame() > USB_BUDGET_BYTES_PER_S;
+        const bool lan = _transport && _transport->interfaceId() == IF_LAN;
+        l.bits16 = rateFor(decimExp) * wide.bytesPerFrame() > (lan ? LAN_BUDGET_BYTES_PER_S : USB_BUDGET_BYTES_PER_S);
     }
     return l;
 }
 
 void Receiver::applyDataTransfer()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     const Layout l = layoutFor(_decimExp, _bitsSetting);
     uint8_t dsp = DSP_PARALLEL;
-    if (twoChannelPath()) dsp = DSP_SEPARATE; // HF2: channel 2 on its own, sent as the 2nd of two channels
+    if (twoChannelPath()) dsp = DSP_SEPARATE; // ADCs independent, two channels sent (HF2 alone, or two receivers)
     else if (_dsp == Dsp::Diversity) dsp = DSP_DIVERSITY; // channel 1 + channel 2 x magnitude, phase: one stream
     else if (_dsp == Dsp::SerialLower) dsp = DSP_SERIAL;
     else if (_dsp == Dsp::SerialUpper) dsp = DSP_SERIAL | DSP_UPPER_SIDEBAND;
@@ -308,14 +374,18 @@ void Receiver::applyDataTransfer()
     }
 
     Reply r;
-    if (!transact([&](uint32_t n) { return cmdDataTransfer(n, IF_USB, pm, dsp); }, CMD_DATA_TRANSFER, r, "set USB data transfer"))
+    if (!transact([&](uint32_t n) { return cmdDataTransfer(n, _transport->interfaceId(), pm, dsp); }, CMD_DATA_TRANSFER, r, "set data transfer"))
         return;
+    if (_transport->interfaceId() == IF_LAN && rateFor(_decimExp) * l.bytesPerFrame() > LAN_MAX_BYTES_PER_S)
+        logf(LOG_WARNING, "RSR200: %.6g MSps needs %.0f MB/s, more than LAN carries (about 110 MB/s): samples will be lost. "
+                          "Pick a lower sample rate or 16 bit, or use USB.", rateFor(_decimExp) / 1e6, rateFor(_decimExp) * l.bytesPerFrame() / 1e6);
     if (r.data[0] != 0)
-        logf(LOG_WARNING, "RSR200: USB mode change answered %u: the interface wants a reconnect. "
+        logf(LOG_WARNING, "RSR200: mode change answered %u: the interface wants a reconnect. "
                        "If the samples look wrong, restart the stream.", unsigned(r.data[0]));
-    logf(LOG_INFO, "RSR200: USB %.6g MSps (ADC %.1f MHz / %u), %s, %s", rateFor(_decimExp) / 1e6,
+    logf(LOG_INFO, "RSR200: %s %.6g MSps (ADC %.1f MHz / %u), %s, %s", _transport->interfaceId() == IF_LAN ? "LAN" : "USB", rateFor(_decimExp) / 1e6,
                    _adcClock10 / 10.0, 2u << _decimExp, l.bits16 ? "16 bit" : "24 bit",
-                   twoChannelPath() ? "2 channels, channel 2 delivered" : _dsp == Dsp::Diversity ? "diversity" : "1 channel");
+                   _dsp == Dsp::Dual ? "2 channels, two receivers" : twoChannelPath() ? "2 channels, channel 2 delivered"
+                   : _dsp == Dsp::Diversity ? "diversity" : "1 channel");
     // The LO and mix of channel 2 only count once channel 2 is on (3.3); a mode
     // change also resynchronises both channels, so set both LOs again together.
     if (twoChannelPath() || _dsp == Dsp::Diversity) {
@@ -326,6 +396,8 @@ void Receiver::applyDataTransfer()
 
 void Receiver::applyMix()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     double m = (_dsp == Dsp::Diversity) ? _divMagnitude : 1.0;
     double ph = (_dsp == Dsp::Diversity) ? _divPhase : 0.0;
     const uint16_t mag = uint16_t(std::min(65535.0, std::max(0.0, std::round(m * 8192.0))));
@@ -338,6 +410,8 @@ void Receiver::applyMix()
 
 void Receiver::applyAntennaControl(unsigned unit)
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     if (_ant[unit] != AntCtrl::RLA4) return;
     // RLA4 direction: the step number itself is the UART word (ExtIO V2.25).
     const uint16_t v = uint16_t(_dirStep[unit]);
@@ -347,6 +421,8 @@ void Receiver::applyAntennaControl(unsigned unit)
 
 void Receiver::applySwitches()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     uint8_t sw = 0;
     if (_input1Vhf) sw |= SW_ADC1_VHF;
     if (_input2Hf2) sw |= SW_ADC2_HF2;
@@ -367,6 +443,8 @@ void Receiver::applySwitches()
 
 void Receiver::applyAttenuator()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     if (attLinked()) {
         // Both ADCs see the same input: bit 7 sets ADC2 to the same value.
         const uint16_t v = uint16_t(_att[0]);
@@ -380,6 +458,8 @@ void Receiver::applyAttenuator()
 
 void Receiver::applyAutoAtt()
 {
+    struct Quiet { Receiver *r; ~Quiet() { r->quietOverload(); } } quiet{this}; // also after the reply
+    quietOverload();
     Reply r;
     // Hold time in ADC clocks, at most 2^24 - 1 (about 0.13 s at 125 MHz);
     // compensation gain = nominal 16 dB of the attenuator (4.7).
@@ -396,6 +476,15 @@ void Receiver::applyFrequency()
     // generator by themselves (3.3, "Überläufe ... ohne Korrektur").
     const int32_t hz = int32_t(std::llround(_frequency));
     Reply r;
+    if (_dsp == Dsp::Dual) {
+        // Two receivers: each channel's mixer on its own frequency (channel 0 / 1, 3.3)
+        const int32_t hz2 = int32_t(std::llround(_frequency2 < 0 ? _frequency : _frequency2));
+        if (transact([&](uint32_t n) { return cmdSetLo(n, 0, hz); }, CMD_SET_LO_IP, r, "set frequency channel 1") && r.data[1] != 0)
+            logf(LOG_WARNING, "RSR200: frequency %d Hz not taken (%u)", int(hz), unsigned(r.data[1]));
+        if (transact([&](uint32_t n) { return cmdSetLo(n, 1, hz2); }, CMD_SET_LO_IP, r, "set frequency channel 2") && r.data[1] != 0)
+            logf(LOG_WARNING, "RSR200: frequency %d Hz (channel 2) not taken (%u)", int(hz2), unsigned(r.data[1]));
+        return;
+    }
     if (transact([&](uint32_t n) { return cmdSetLo(n, 2, hz); }, CMD_SET_LO_IP, r, "set frequency") && r.data[1] != 0)
         logf(LOG_WARNING, "RSR200: frequency %d Hz not taken (%u)", int(hz), unsigned(r.data[1]));
 }
@@ -426,6 +515,7 @@ void Receiver::activate()
         _overflowPending = false;
     }
     _levelPower = -1.0;
+    _levelPower2 = -1.0;
     _streaming = true;
 }
 
@@ -436,6 +526,17 @@ void Receiver::deactivate()
 }
 
 int Receiver::read(void *outBuf, size_t numElems, Format format, long timeoutUs)
+{
+    return read2(outBuf, nullptr, numElems, format, timeoutUs);
+}
+
+bool Receiver::dual() const
+{
+    std::lock_guard<std::mutex> lock(_cfgMutex);
+    return _dsp == Dsp::Dual;
+}
+
+int Receiver::read2(void *outBuf, void *outBuf2, size_t numElems, Format format, long timeoutUs)
 {
     std::unique_lock<std::mutex> lock(_ringMutex);
     if (_overflowPending) {
@@ -448,29 +549,42 @@ int Receiver::read(void *outBuf, size_t numElems, Format format, long timeoutUs)
 
     const bool cf32 = (format == Format::CF32);
     const bool swapIQ = _iqSwap.load();
+    const bool dualMode = _dsp == Dsp::Dual; // read without _cfgMutex: a mode change also clears the ring
     size_t done = 0;
-    double power = 0; // sum of i^2 + q^2, full scale 1.0, for the level sensor
+    double power = 0, power2 = 0; // sum of i^2 + q^2, full scale 1.0, for the level sensors
     while (done < numElems && _ringCount > 0) {
         Slot &s = _ring[_ringHead];
         const size_t per = s.layout.samplesPerPacket();
         const size_t n = std::min(numElems - done, per - _slotOffset);
-        // Two channels are only sent for HF2, which is the second channel (ADC2).
-        const unsigned c = s.layout.twoChannels ? 1 : 0;
+        // Two channels are sent for HF2 alone (the second channel, ADC2) and for
+        // two receivers (both, channel 1 to out1 and channel 2 to out2).
+        const bool both = s.layout.twoChannels && dualMode;
+        const unsigned c = s.layout.twoChannels && !dualMode ? 1 : 0;
         const float scale = s.layout.bits16 ? 1.0f / 32768.0f : 1.0f / 8388608.0f;
+        auto put = [&](void *buf, size_t at, int32_t i, int32_t q) {
+            if (!buf) return;
+            if (cf32) {
+                float *out = static_cast<float *>(buf) + 2 * at;
+                out[0] = float(i) * scale;
+                out[1] = float(q) * scale;
+            } else {
+                int16_t *out = static_cast<int16_t *>(buf) + 2 * at;
+                if (!s.layout.bits16) { i >>= 8; q >>= 8; }
+                out[0] = int16_t(i);
+                out[1] = int16_t(q);
+            }
+        };
         for (size_t k = 0; k < n; k++) {
             int32_t i, q;
             readIQ(s.iq, s.layout, _slotOffset + k, c, i, q);
             if (swapIQ) std::swap(i, q);
             power += (double(i) * i + double(q) * q) * double(scale) * double(scale);
-            if (cf32) {
-                float *out = static_cast<float *>(outBuf) + 2 * (done + k);
-                out[0] = float(i) * scale;
-                out[1] = float(q) * scale;
-            } else {
-                int16_t *out = static_cast<int16_t *>(outBuf) + 2 * (done + k);
-                if (!s.layout.bits16) { i >>= 8; q >>= 8; }
-                out[0] = int16_t(i);
-                out[1] = int16_t(q);
+            put(outBuf, done + k, i, q);
+            if (both) {
+                readIQ(s.iq, s.layout, _slotOffset + k, 1, i, q);
+                if (swapIQ) std::swap(i, q);
+                power2 += (double(i) * i + double(q) * q) * double(scale) * double(scale);
+                put(outBuf2, done + k, i, q);
             }
         }
         done += n;
@@ -486,6 +600,12 @@ int Receiver::read(void *outBuf, size_t numElems, Format format, long timeoutUs)
         const double mean = power / double(done), w = std::min(1.0, double(done) / 65536.0);
         const double old = _levelPower.load();
         _levelPower = old < 0 ? mean : old + (mean - old) * w;
+        if (dualMode) {
+            const double mean2 = power2 / double(done), old2 = _levelPower2.load();
+            _levelPower2 = old2 < 0 ? mean2 : old2 + (mean2 - old2) * w;
+        } else {
+            _levelPower2 = -1.0;
+        }
     }
     return int(done);
 }
@@ -553,6 +673,19 @@ double Receiver::frequency() const
 {
     std::lock_guard<std::mutex> lock(_cfgMutex);
     return _frequency;
+}
+
+void Receiver::setFrequency2(double hz)
+{
+    std::lock_guard<std::mutex> lock(_cfgMutex);
+    _frequency2 = hz;
+    if (_dsp == Dsp::Dual) applyFrequency();
+}
+
+double Receiver::frequency2() const
+{
+    std::lock_guard<std::mutex> lock(_cfgMutex);
+    return _dsp == Dsp::Dual && _frequency2 >= 0 ? _frequency2 : _frequency;
 }
 
 void Receiver::setSampleRate(double rate)
@@ -626,8 +759,8 @@ std::string Receiver::readSensor(const std::string &key) const
         if (key == "decimation") return std::to_string(2u << _decimExp);
         return twoChannelPath() ? "2" : "1";
     }
-    if (key == "level") {
-        const double p = _levelPower.load();
+    if (key == "level" || key == "level2") {
+        const double p = key == "level2" ? _levelPower2.load() : _levelPower.load();
         if (p < 0 || !_streaming) return "";
         return fmt("%.1f", p > 1e-15 ? 10.0 * std::log10(p) : -150.0);
     }
@@ -640,9 +773,10 @@ std::string Receiver::readSensor(const std::string &key) const
     if (!_haveStatus) return "";
     if (key == "temperature") return _status.autoAttActive ? "" : std::to_string(_status.temperatureC);
     if (key == "gps_correction") return _status.gpsValid ? std::to_string(_status.gpsRaw * (gpsControl ? 0.5 : 0.1)) : "";
-    if (key == "overload") return fromBool(_status.overload1 || _status.overload2);
-    if (key == "overload1") return fromBool(_status.overload1);
-    if (key == "overload2") return fromBool(_status.overload2);
+    const bool quiet = overloadQuiet();
+    if (key == "overload") return fromBool(!quiet && (_status.overload1 || _status.overload2));
+    if (key == "overload1") return fromBool(!quiet && _status.overload1);
+    if (key == "overload2") return fromBool(!quiet && _status.overload2);
     if (key == "auto_att_active") return fromBool(_status.autoAttActive);
     if (key == "gps_locked") return fromBool(_status.gpsValid);
     throw std::runtime_error("RSR200: sensor " + key + " unknown");
@@ -672,12 +806,16 @@ void Receiver::writeSetting(const std::string &key, const std::string &value)
         else if (value == "serial_upper") d = Dsp::SerialUpper;
         else if (value == "diversity") d = Dsp::Diversity;
         else if (value == "separate") d = Dsp::Separate;
-        else throw std::runtime_error("RSR200: dsp_mode must be parallel, serial_lower, serial_upper, diversity or separate");
+        else if (value == "dual") d = Dsp::Dual;
+        else throw std::runtime_error("RSR200: dsp_mode must be parallel, serial_lower, serial_upper, diversity, separate or dual");
         if (d == _dsp) return;
         _dsp = d;
         applySwitches();
         applyDataTransfer();
         applyAttenuator();
+    } else if (key == "frequency2") {
+        _frequency2 = std::stod(value);
+        if (_dsp == Dsp::Dual) applyFrequency();
     } else if (key == "input1") {
         bool vhf;
         if (value == "hf1" || value == "HF1") vhf = false;
@@ -759,8 +897,10 @@ std::string Receiver::readSetting(const std::string &key) const
     if (key == "bits") return _bitsSetting;
     if (key == "dsp_mode")
         return _dsp == Dsp::Parallel ? "parallel" : _dsp == Dsp::SerialLower ? "serial_lower"
-             : _dsp == Dsp::SerialUpper ? "serial_upper" : _dsp == Dsp::Diversity ? "diversity" : "separate";
+             : _dsp == Dsp::SerialUpper ? "serial_upper" : _dsp == Dsp::Diversity ? "diversity"
+             : _dsp == Dsp::Dual ? "dual" : "separate";
     if (key == "input1") return _input1Vhf ? "vhf" : "hf1";
+    if (key == "frequency2") return fmt("%.0f", _dsp == Dsp::Dual && _frequency2 >= 0 ? _frequency2 : _frequency);
     if (key == "input2" || key == "div_input2") return _input2Hf2 ? "hf2" : "ch1";
     if (key == "div_magnitude") return fmt("%.3f", _divMagnitude);
     if (key == "div_phase") return fmt("%.2f", _divPhase);

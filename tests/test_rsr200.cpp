@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ConfigFile.hpp"
+#include "ControlServer.hpp"
 #include "SoapyRSR200.hpp"
 
 #include <SoapySDR/Errors.hpp>
@@ -39,6 +40,12 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 #include "FakeRSR200.hpp"
+#include "FakeLanRSR200.hpp"
+
+// openTransport (LanTransport.cpp) falls back to USB; there is none here.
+namespace rsr200 {
+std::unique_ptr<Transport> openUsb(const std::string &, int, const std::string &) { throw std::runtime_error("no USB in the test"); }
+} // namespace rsr200
 
 static void testProtocolHelpers()
 {
@@ -104,11 +111,11 @@ static void testConfigFile()
     {
         const char *path = "test_rsr200_section.conf";
         FILE *f = std::fopen(path, "wb");
-        std::fputs("ftdi_dll = x\n[welle-io]\ninput1 = vhf\n[rsr200_tcp]\ninput1 = hf1\n", f);
+        std::fputs("ftdi_dll = x\n[welle-io]\ninput1 = vhf\n[rsr200_server]\ninput1 = hf1\n", f);
         std::fclose(f);
         ConfigFile w = loadConfig(path, "welle-io");
         CHECK(w.found && w.values["input1"] == "vhf" && w.values["ftdi_dll"] == "x");
-        ConfigFile t = loadConfig(path, "RSR200_TCP.exe");
+        ConfigFile t = loadConfig(path, "RSR200_SERVER.exe");
         CHECK(t.values["input1"] == "hf1");
 #ifdef _WIN32
         _putenv_s("RSR200_SECTION", "welle-io");
@@ -137,13 +144,13 @@ static void testProfiles()
         "rla4_dir1 = 45   ; north-east\n"
         "gain1 = 0\n"
         "\n"
-        "[rsr200_tcp]\n"
+        "[rsr200_server]\n"
         "profile = evening dx\n"
         "gain1 = 3\n"
         "\n"
         "[Profile VHF]\n"
         "input1 = vhf\n";
-    ConfigFile c = parseConfig(text, "rsr200_tcp");
+    ConfigFile c = parseConfig(text, "rsr200_server");
     CHECK(c.profiles.size() == 2 && c.profiles[0] == "Evening DX" && c.profiles[1] == "VHF");
     CHECK(c.startupProfile == "evening dx" && c.loadedProfile == "Evening DX");
     // common lines, then the profile, then the program section
@@ -158,28 +165,28 @@ static void testProfiles()
 
     // Save over an existing profile: only its section changes, comments stay
     std::string t2 = setProfileSection(text, "evening DX", {{"ant1", "off"}, {"gain2", "-3"}});
-    ConfigFile c2 = parseConfig(t2, "rsr200_tcp");
+    ConfigFile c2 = parseConfig(t2, "rsr200_server");
     CHECK(c2.profiles.size() == 2 && c2.profiles[0] == "evening DX");
     CHECK(c2.values["ant1"] == "off" && c2.values["gain2"] == "-3" && c2.values.count("rla4_dir1") == 0);
-    CHECK(t2.find("# my evening setup") != std::string::npos && t2.find("[rsr200_tcp]\ngain1") == std::string::npos);
+    CHECK(t2.find("# my evening setup") != std::string::npos && t2.find("[rsr200_server]\ngain1") == std::string::npos);
     CHECK(t2.find("gain1 = 3") != std::string::npos);
     // A new one goes at the end
     std::string t3 = setProfileSection(text, "Night", {{"ant1", "rla4"}});
     CHECK(parseConfig(t3, "x").profiles.size() == 3 && t3.substr(t3.size() - 28) == "[profile Night]\nant1 = rla4\n");
     // Rename: section and "profile =" lines
     std::string t4 = renameProfileSection(text, "EVENING dx", "Grey line");
-    ConfigFile c4 = parseConfig(t4, "rsr200_tcp");
+    ConfigFile c4 = parseConfig(t4, "rsr200_server");
     CHECK(c4.profiles[0] == "Grey line" && c4.loadedProfile == "Grey line" && c4.values["rla4_dir1"] == "45");
     // Delete: the section and the line that picks it
     std::string t5 = removeProfileSection(text, "evening dx");
-    ConfigFile c5 = parseConfig(t5, "rsr200_tcp");
+    ConfigFile c5 = parseConfig(t5, "rsr200_server");
     CHECK(c5.profiles.size() == 1 && c5.startupProfile.empty() && c5.values["ant1"] == "rla4" && c5.warnings.empty());
     CHECK(t5.find("# my evening setup") != std::string::npos);
     // Startup profile per program section
     std::string t6 = setSectionKey(text, "onair", "profile", "VHF");
     CHECK(parseConfig(t6, "onair").values["input1"] == "vhf");
-    std::string t7 = setSectionKey(t6, "rsr200_tcp", "profile", "");
-    CHECK(parseConfig(t7, "rsr200_tcp").loadedProfile.empty() && parseConfig(t7, "rsr200_tcp").values["gain1"] == "3");
+    std::string t7 = setSectionKey(t6, "rsr200_server", "profile", "");
+    CHECK(parseConfig(t7, "rsr200_server").loadedProfile.empty() && parseConfig(t7, "rsr200_server").values["gain1"] == "3");
     // CRLF files stay CRLF
     std::string crlf = setProfileSection("a = 1\r\n", "P", {{"b", "2"}});
     CHECK(crlf == "a = 1\r\n\r\n[profile P]\r\nb = 2\r\n");
@@ -315,6 +322,86 @@ static void testControlPort()
     CHECK(d3.controlPort() == 0 && d3.readSetting("control") == "external");
 }
 
+// LAN: the same receiver behind the TCP port, blocks of 130560 samples
+static void testLan()
+{
+    FakeLanRSR200 lan;
+    std::unique_ptr<Transport> t;
+    try {
+        t = openLan("127.0.0.1:" + std::to_string(lan.port));
+    } catch (const std::exception &e) {
+        std::printf("FAIL LAN open: %s\n", e.what());
+        failures++;
+        return;
+    }
+    CHECK(t->interfaceId() == IF_LAN);
+    CHECK(t->describe().find("LAN 127.0.0.1") == 0);
+    SoapyRSR200 dev(std::move(t), {{"control_port", "off"}});
+    CHECK(dev.getHardwareInfo()["serial"] == "0025");
+    CHECK(dev.getHardwareInfo()["connection"].find("LAN") == 0);
+    Bytes dt = lan.lastLan(CMD_DATA_TRANSFER);
+    CHECK(dt.size() == 9 && dt[5] == IF_LAN);
+    CHECK(lan.lastSize == 0); // 7.8 MSps 24 bit: 1 channel 24 bit
+    dev.setFrequency(SOAPY_SDR_RX, 0, 7.1e6);
+    CHECK(lan.usb.lo == 7100000);
+    CHECK(lan.lastLan(CMD_SET_LO_IP).size() == 11);
+    dev.setGain(SOAPY_SDR_RX, 0, -10);
+    CHECK(lan.usb.att1 == (17 | 0x80));
+    CHECK(lan.lastLan(CMD_VAR16).size() == 9);
+
+    // 16 bit: a new stream with size 7 after the mode change
+    dev.writeSetting("bits", "16");
+    CHECK(lan.lastSize == 7 && (lan.usb.portMode & 0x20));
+    auto *st = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CS16, {0}, {});
+    dev.activateStream(st, 0, 0, 0);
+    std::vector<int16_t> b(2 * 3000);
+    size_t got = 0;
+    int flags;
+    long long tt;
+    for (int tries = 0; got < 3000 && tries < 200; tries++) {
+        void *bp[1] = {b.data() + 2 * got};
+        int r = dev.readStream(st, bp, 3000 - got, flags, tt, 200000);
+        if (r > 0) got += size_t(r);
+    }
+    CHECK(got == 3000);
+    bool ok = true;
+    for (size_t k = 1; k < got && ok; k++) ok = b[2 * k] == (b[2 * (k - 1)] + 1) % 1000 && b[2 * k + 1] == -b[2 * k];
+    CHECK(ok);
+
+    // A lost block is an overflow and counts its 128 packets
+    lan.dropBlock = true;
+    bool overflow = false;
+    for (int tries = 0; tries < 400 && !overflow; tries++) {
+        void *bp[1] = {b.data()};
+        overflow = dev.readStream(st, bp, 2000, flags, tt, 200000) == SOAPY_SDR_OVERFLOW;
+    }
+    CHECK(overflow);
+    CHECK(dev.readSensor("lost_packets") == "128");
+    dev.deactivateStream(st, 0, 0);
+    dev.closeStream(st);
+
+    // Moving a running receiver from USB to LAN and back (the panel's USB / LAN choice)
+    {
+        FakeLanRSR200 lan2;
+        auto usbOwned = std::unique_ptr<FakeRSR200>(new FakeRSR200());
+        Receiver rx(std::move(usbOwned), {{"frequency", "3600000"}, {"ant1", "rla4"}, {"rla4_dir1", "90"}}, [](LogLevel, const std::string &) {});
+        CHECK(rx.connection() == "simulated RSR200");
+        CHECK(receiverRelink(rx, "127.0.0.1:" + std::to_string(lan2.port), {}) == "");
+        CHECK(rx.connection().find("LAN 127.0.0.1") == 0);
+        CHECK(lan2.usb.lo == 3600000 && lan2.usb.antCtrl1 == 116 && lan2.lastLan(CMD_DATA_TRANSFER)[5] == IF_LAN);
+        CHECK(receiverControlState(rx)["lan"] == "127.0.0.1:" + std::to_string(lan2.port));
+        rx.setFrequency(7.1e6);
+        CHECK(lan2.usb.lo == 7100000);
+        const std::string e = receiverRelink(rx, "off", {}); // no USB here: stays on LAN and says so
+        CHECK(e.find("still on LAN") != std::string::npos);
+        CHECK(rx.connection().find("LAN") == 0);
+    }
+
+    // Two channels 16 bit: size 15
+    dev.setAntenna(SOAPY_SDR_RX, 0, "HF2");
+    CHECK(lan.lastSize == 15 && (lan.usb.portMode & 0x10) && lan.usb.dspMode == DSP_SEPARATE);
+}
+
 int main()
 {
     SoapySDR::setLogLevel(SOAPY_SDR_WARNING);
@@ -322,6 +409,7 @@ int main()
     testConfigFile();
     testProfiles();
     testControlPort();
+    testLan();
 
     auto fakeOwned = std::unique_ptr<FakeRSR200>(new FakeRSR200());
     FakeRSR200 *fake = fakeOwned.get();
@@ -370,7 +458,9 @@ int main()
     CHECK(fake->switches == (SW_ADC1_VHF | SW_ADC2_CLK_INVERTED) && fake->dspMode == (DSP_SERIAL | DSP_UPPER_SIDEBAND));
     dev.writeSetting("dsp_mode", "parallel");
 
-    // Sensors
+    // Sensors; overload stays false for a moment after a change (relays, ATT)
+    CHECK(dev.readSensor("overload") == "false");
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
     CHECK(dev.readSensor("temperature") == "45");
     CHECK(dev.readSensor("overload") == "true");
     CHECK(std::fabs(std::stod(dev.readSensor("gps_correction")) - 3.0) < 1e-9);
@@ -438,6 +528,38 @@ int main()
     CHECK(ok);
     dev.deactivateStream(st, 0, 0);
     dev.closeStream(st);
+
+    // Two receivers: a stream with channels 0 and 1 switches to dsp_mode=dual,
+    // channel 1 has its own frequency, and both channels come out
+    CHECK(dev.getNumChannels(SOAPY_SDR_RX) == 2);
+    st = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CS16, {0, 1}, {});
+    CHECK(dev.readSetting("dsp_mode") == "dual" && fake->dspMode == DSP_SEPARATE && (fake->portMode & 0x10));
+    dev.setFrequency(SOAPY_SDR_RX, 0, 3.6e6);
+    dev.setFrequency(SOAPY_SDR_RX, 1, 7.1e6);
+    CHECK(fake->lo1 == 3600000 && fake->lo2 == 7100000);
+    CHECK(dev.getFrequency(SOAPY_SDR_RX, 1) == 7.1e6 && dev.getFrequency(SOAPY_SDR_RX, 0) == 3.6e6);
+    dev.setGain(SOAPY_SDR_RX, 1, -3);
+    CHECK(dev.readSetting("gain2") == "-3" && fake->att2 == 10);
+    dev.activateStream(st, 0, 0, 0);
+    {
+        std::vector<int16_t> b1(2 * 1500), b2(2 * 1500);
+        size_t n2 = 0;
+        for (int tries = 0; n2 < 1500 && tries < 100; tries++) {
+            void *bb[] = {b1.data() + 2 * n2, b2.data() + 2 * n2};
+            ret = dev.readStream(st, bb, 1500 - n2, flags, t, 100000);
+            if (ret > 0) n2 += size_t(ret);
+        }
+        CHECK(n2 == 1500);
+        bool both = true;
+        for (size_t k = 0; k < n2 && both; k++)
+            both = b1[2 * k] >= 0 && b1[2 * k] < 1000 && b2[2 * k] >= 2000 && b2[2 * k] < 3000 && b2[2 * k] - b1[2 * k] == 2000;
+        CHECK(both);
+        CHECK(!dev.readSensor("level2").empty());
+    }
+    dev.deactivateStream(st, 0, 0);
+    dev.closeStream(st);
+    dev.setGain(SOAPY_SDR_RX, 1, -5);
+    dev.writeSetting("dsp_mode", "separate"); // as before: HF2 alone, so HF1 below goes back to parallel
 
     // A missing reply is retried once with a new number and then given up
     fake->answer = false;

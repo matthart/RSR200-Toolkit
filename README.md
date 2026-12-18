@@ -60,11 +60,11 @@ Ready-built files for Windows x64 are on the
 | `rsr200_sdrangel.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
 | `rsr200_foxsdr.dll` | FoxSDR (MSVC, FoxSDR's SoapySDR ABI) | a folder that FoxSDR gets in `SOAPY_SDR_PLUGIN_PATH` from a starter, see [FoxSDR](#foxsdr) |
 | `rsr200_sdrpp.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
-| `rsr200_panel.exe` | the [control panel](#control-panel) app, for every program | any folder, e.g. `C:\radio\RSR200_CONFIG` |
-| `rsr200_tcp.exe` | welle.io and other rtl_tcp programs | any folder, e.g. `C:\radio\RSR200_CONFIG`, see [rtl_tcp server](#rtl_tcp-server-for-eg-welleio) |
+| `rsr200_control.exe` | the [control panel](#control-panel) app, for every program | `C:\radio\RSR200\bin` |
+| `rsr200_server.exe` | welle.io and other rtl_tcp programs | `C:\radio\RSR200\bin`, see [rtl_tcp server](#rtl_tcp-server-for-eg-welleio) |
 | `rsr200.conf.example` | the [settings file](#settings-file) to start from | rename to `rsr200.conf` |
 
-All of them except `rsr200_panel.exe` also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
+All of them except `rsr200_control.exe` also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
 [Install for OnAir](#install-for-onair), step 1). To build them yourself, see
 the sections below.
 
@@ -77,7 +77,8 @@ the sections below.
 | Sample rates | ADC clock / 2, 4, 8, 16, 32, 64. At the default 125 MHz that is 62.5, 31.25, 15.625, 7.8125, 3.90625 and 1.953125 MSps. With the `auto_clock` setting the ADC clock moves to reach the rate asked for |
 | Gain | one element `ATT`, -28 to +7 dB in 1 dB steps (the RSR200's attenuator, 0 dB = attenuator value 7). It sets the channel you listen to: channel 2 for HF2, else channel 1. `gain1`/`gain2` set each channel |
 | Sample width | 24 bit up to about 33 MSps, 16 bit above it (setting `bits`) |
-| Stream formats | CF32 and CS16, one RX channel |
+| Stream formats | CF32 and CS16. One RX channel, or two with `dsp_mode=dual` (two receivers: SoapySDR channels 0 and 1) |
+| Connection | USB 3, or LAN with `lan=<ip>` (see [LAN](#lan)) |
 | Sensors | `temperature`, `gps_correction`, `overload`, `overload1`, `overload2`, `auto_att_active`, `lost_packets`, `dropped_packets` |
 
 Settings (in OnAir: **Radio settings**, in this order):
@@ -91,7 +92,7 @@ Settings (in OnAir: **Radio settings**, in this order):
 | `rla4_dir1` | CH1 RLA4 direction | 0 - 180 (degrees) | Direction of an RLA4 on channel 1's input, in 15 degree steps in the program menus (any value works in a device string). Reaches the antenna after about 0.1 s |
 | `gain1` | CH1 ATT | -28 - 7 (dB) | ATT of channel 1 |
 | `input2` | CH2 input | ch1 / hf2 | Channel 2 on channel 1's signal (default) or on HF2 |
-| `dsp_mode` | CH2 ADC combining | parallel / serial_lower / serial_upper / diversity / separate | Par, SerL, SerU, Div of the RSR200 panel; separate = channel 2 alone |
+| `dsp_mode` | CH2 ADC combining | parallel / serial_lower / serial_upper / diversity / separate / dual | Par, SerL, SerU, Div of the RSR200 panel; separate = channel 2 alone; dual = [two receivers](#two-receivers) |
 | `div_magnitude` | CH2 diversity magnitude | 0.000 - 8.000 | Diversity: channel 2 is multiplied by this before it is added (1.000 = unchanged) |
 | `div_phase` | CH2 diversity phase | -180.00 - 180.00 (degrees) | Diversity: phase of channel 2 |
 | `ant2` | CH2 antenna | off / 12v / rla4 | Control unit 2, always on HF2 |
@@ -114,6 +115,41 @@ Programs that show no driver settings (FoxSDR) can take all of these from a
 The SoapySDR "antenna" (HF1, VHF, HF2) is a shortcut: HF1 and VHF set `input1`
 and leave CH2 alone mode; HF2 sets `input2=hf2` and `dsp_mode=separate`.
 
+### Two receivers
+
+With `dsp_mode=dual` each ADC is a receiver of its own: channel 1 on HF1 or
+VHF, channel 2 on HF2 (or on channel 1's input with `input2=ch1`), each with
+its own ATT, antenna supply, RLA4 direction and frequency. The program gets two
+streams:
+
+* **SDRangel** (and other programs that open two SoapySDR channels): a stream
+  with channels 0 and 1 switches to two receivers by itself, and channel 1
+  takes HF2. Each channel has its own frequency and `ATT`.
+* **rsr200_server**: the second port (main port + 1, so 1235) serves channel 2
+  to a second rtl_tcp program; connecting to it switches to two receivers.
+* OnAir and SDR++ take one stream; they keep using the other modes.
+
+Both channels run at the same sample rate. In the control panel, the HF1+2 tab
+shows **Two receivers** (only when the program can take the second stream) with
+CH1 and CH2 side by side.
+
+### LAN
+
+The RSR200's LAN port (TCP 55557, one client at a time) works instead of USB:
+add `lan=192.168.1.10` (the RSR200's address; `lan=on` means that default
+address, `lan=<ip>:<port>` another port) to the device string or to the
+program's section of the [settings file](#settings-file), or pick USB or LAN
+in the control panel (Receiver > Settings > Connection): it switches while the
+program runs and saves `lan` in that program's section for its next start. In
+SDR++ choose **RSR200 over LAN** in the device list and enter the address. No
+FTDI DLL is needed for LAN. The RSR200 takes its address by DHCP during about 5 s after power
+on, else it keeps its stored one (default 192.168.1.10).
+
+Gigabit Ethernet carries about 110 MB/s, so LAN reaches 15.6 MSps with 24-bit
+samples or 31 MSps with 16 bit (`bits=auto` picks 16 bit from 15.6 MSps on);
+faster rates need USB. Tested against a simulated RSR200 only so far; UDP
+(port 55558) is not used.
+
 ### Antenna diversity
 
 Set `input2=hf2` and `dsp_mode=diversity`. The RSR200 then adds channel 2
@@ -131,7 +167,7 @@ clock (manual 6.4).
 
 ## Control panel
 
-A small window next to OnAir (or SDR++, SDRangel, FoxSDR, welle.io with `rsr200_tcp`)
+A small window next to OnAir (or SDR++, SDRangel, FoxSDR, welle.io with `rsr200_server`)
 for what the programs' settings lists make clumsy: antenna and supply, RLA4
 direction, ATT, the five ways the two ADCs work together, and diversity mixing
 with a live level meter and "Find null". A Receiver tab shows temperature,
@@ -143,16 +179,16 @@ to one line) and a strip across the screen in three sizes.
 
 <p align="center"><img src="docs/images/panel-receiver.png" width="300" alt="Receiver tab: temperature, GPS, clock, rates, packets and the program's log"></p>
 
-The driver, the SDR++ module and `rsr200_tcp` all serve it, the same page, from memory:
+The driver, the SDR++ module and `rsr200_server` all serve it, the same page, from memory:
 
 1. Start the stream in the program as usual. The driver opens its control port
    (127.0.0.1:55590) with the receiver.
-2. Open the panel: the **RSR200 panel** app (desktop shortcut, see below), or
-   `rsr200-panel.cmd` / `panel/rsr200-panel.sh` (Edge, Chrome or Chromium as a
+2. Open the panel: the **RSR200 Control** app (desktop shortcut, see below), or
+   `rsr200-control.cmd` / `panel/rsr200-control.sh` (Edge, Chrome or Chromium as a
    small app window), or http://127.0.0.1:55590/ in any browser.
 3. In the program's RSR200 settings set **Control** to **External panel**.
    Until then the panel shows the values but its buttons are greyed out, and
-   its banner says who is in control. `rsr200_tcp` has no controls of its own,
+   its banner says who is in control. `rsr200_server` has no controls of its own,
    so there the panel is always in control.
 
 The pin button keeps the panel on top of all other windows, and the window
@@ -163,16 +199,16 @@ shows the panel but cannot pin it. The panel reconnects by itself when the
 program restarts the stream, and the app waits for the receiver if it starts
 first.
 
-**The panel app** (`tools/rsr200_panel`, `rsr200_panel.exe` on Windows) is a
+**The panel app** (`tools/rsr200_control`, `rsr200_control.exe` on Windows) is a
 small window without browser frame that shows the same page through the
 system's web view: WebView2 on Windows 10/11 (built in), WebKitGTK on Linux.
 It remembers where its window was. Build it on Windows with
-`tools\rsr200_panel\build-rsr200-panel.ps1 -Install C:\radio\RSR200_CONFIG`
-(Visual Studio Build Tools, CMake; it also puts an "RSR200 panel" shortcut on
+`tools\rsr200_control\build-rsr200-control.ps1 -Install C:\radio\RSR200\bin`
+(Visual Studio Build Tools, CMake; it also puts an "RSR200 Control" shortcut on
 the desktop), or with `build-all` (step `panel`). On Linux:
 `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev`, then
-`cmake -S tools/rsr200_panel -B build-panel && cmake --build build-panel`.
-`rsr200_panel <port>` for another port. On Wayland the compositor decides
+`cmake -S tools/rsr200_control -B build-panel && cmake --build build-panel`.
+`rsr200_control <port>` for another port. On Wayland the compositor decides
 whether a window may stay on top.
 
 Device arguments or settings file keys: `control=external` (start with the
@@ -207,35 +243,51 @@ there, one program after the other, and prints a summary at the end:
 
    ```json
    {
+       "Root": "C:\\radio\\RSR200",
        "OnAir": "C:\\radio\\OnAir",
        "Msys2": "C:\\msys64",
        "SDRangel": "C:\\radio\\SDRangel",
        "FoxSDR": "C:\\radio\\FoxSDR",
-       "Settings": "C:\\radio\\RSR200_CONFIG",
-       "FtdiDll": "C:\\radio\\RSR200_CONFIG\\FTD3XXWU.dll",
        "SDRpp": "C:\\radio\\sdrpp_windows_x64",
        "Vcpkg": "C:\\vcpkg",
        "SdrppRef": "master",
-       "RtlTcp": "C:\\radio\\RSR200_CONFIG",
        "WelleIo": "C:\\radio\\welle.io"
    }
    ```
 
    Leave a program out (or empty) to skip it. Then double-click it again.
 
-   `Settings` is the folder for the [settings file](#settings-file)
-   `rsr200.conf` and the FoxSDR module (`modules0.9`). The script creates
-   `rsr200.conf` there (or moves it from `%APPDATA%\SoapyRSR200`), writes
-   `FtdiDll` into it, and sets the user environment variable `RSR200_CONFIG` to it.
+   `Root` is the RSR200's own folder, for everything that is not inside a
+   program's folder:
 
-   Before it builds anything, the script checks that `FtdiDll` (by default
-   `FTD3XXWU.dll` in the `Settings` folder) exists. If it does not, it stops
+   | Folder | What is in it |
+   |---|---|
+   | `C:\radio\RSR200\bin` | `FTD3XXWU.dll`, `rsr200_server.exe`, `rsr200_control.exe`, `start-welle-io.cmd`, `start-foxsdr.cmd` |
+   | `C:\radio\RSR200\config` | the [settings file](#settings-file) `rsr200.conf` |
+   | `C:\radio\RSR200\modules` | the FoxSDR driver, one folder per SoapySDR ABI (`0.9`) |
+
+   The script creates `rsr200.conf` (or moves it from `%APPDATA%\SoapyRSR200`),
+   writes the DLL's path into it, and sets the user environment variable
+   `RSR200_CONFIG` to it.
+
+   **Coming from the old single folder** (`"Settings": "C:\\radio\\RSR200_CONFIG"`
+   in `build-all.json`): build-all moves it once by itself
+   (`tools\migrate-install.ps1`). `FTD3XXWU.dll` goes to `bin`, `rsr200.conf`
+   to `config` (its `[rsr200_tcp]` section becomes `[rsr200_server]`), and
+   `modules0.9` to `modules\0.9`. The old `rsr200_tcp.exe`, `rsr200_panel.exe`
+   and the shortcut "RSR200 panel" are removed, because they are built again
+   under their new names. `build-all.json` gets `Root` instead of `Settings`,
+   `FtdiDll`, `RtlTcp` and `Panel` (the old file is kept as `build-all.json.bak`).
+   Run it once without `-Only`, so every starter and shortcut points to the new place.
+
+   Before it builds anything, the script checks that `FTD3XXWU.dll` is in
+   `bin` (or at `FtdiDll`, if you set that). If it does not, it stops
    and says where to download it: FTDI does not allow passing the file on, so
    you get the 64-bit `FTD3XXWU.dll` yourself from
    <https://ftdichip.com/drivers/d3xx-drivers/>.
 
 To build only some programs: `build-all.cmd -Only onair,sdrpp` (names: onair,
-sdrangel, foxsdr, sdrpp, rtltcp). The OnAir build runs `build-msys2.sh` in MSYS2's
+sdrangel, foxsdr, sdrpp, server, control). The OnAir build runs `build-msys2.sh` in MSYS2's
 UCRT64 shell by itself; you do not need to open that shell.
 
 ## Build
@@ -328,7 +380,7 @@ reads a plain text file each time the receiver opens:
 * the file named by the device argument `config=C:\path\file.conf`
   (`config=none` turns the file off),
 * else the file named by the environment variable `RSR200_CONFIG`. `build-all`
-  and `tools\setup-settings.ps1 -Folder C:\radio\RSR200_CONFIG` set it to
+  and `tools\setup-settings.ps1 -Folder C:\radio\RSR200\config` set it to
   `<folder>\rsr200.conf`,
 * else `%APPDATA%\SoapyRSR200\rsr200.conf` on Windows
   (`~/.config/SoapyRSR200/rsr200.conf` on Linux).
@@ -338,23 +390,23 @@ welle.io.
 
 ```ini
 # RSR200 settings. Keys and values as in the settings table above.
-ftdi_dll = C:\radio\RSR200_CONFIG\FTD3XXWU.dll
+ftdi_dll = C:\radio\RSR200\bin\FTD3XXWU.dll
 
 [cascade]          # only in FoxSDR (cascade.exe)
 ant1 = rla4
 rla4_dir1 = 90
 vhf_preamp = false
 
-[welle-io]         # rsr200_tcp.exe section=welle-io (welle.io)
+[welle-io]         # rsr200_server.exe section=welle-io (welle.io)
 input1 = vhf
 
-[rsr200_tcp]       # rsr200_tcp.exe without section= (other rtl_tcp programs)
+[rsr200_server]       # rsr200_server.exe without section= (other rtl_tcp programs)
 input1 = hf1
 ```
 
 Lines before the first `[section]` apply in every program. A `[section]` names a
 program by its .exe name, with or without `.exe`, or is picked with the
-argument `section=<name>` (in a device string, or on the `rsr200_tcp.exe` command
+argument `section=<name>` (in a device string, or on the `rsr200_server.exe` command
 line) or the environment variable `RSR200_SECTION`. `[*]` starts lines for every program again. Arguments in the device string
 or on the command line win over the file.
 
@@ -383,7 +435,7 @@ input2 = hf2
 input1 = vhf
 vhf_preamp = true
 
-[rsr200_tcp]
+[rsr200_server]
 profile = Evening DX
 
 [welle-io]
@@ -396,6 +448,21 @@ built-in page of the control port) lists, loads, saves, renames and deletes
 profiles and picks the one loaded at start; it changes only that one section
 or `profile =` line and keeps comments and everything else in the file.
 Names: up to 40 characters, spaces allowed, not `# ; | [ ] =`.
+
+**Band profiles.** A profile can have a frequency range, `band = 3.5-3.8` (MHz,
+or `3500-3800 kHz`). While the panel is in control, tuning the program into
+that range loads the profile by itself, once; it stays until you tune into
+another profile's band (the narrowest band wins where bands overlap). In the
+panel: Receiver → Profiles → **+ Band** under a profile. `band_auto = false` in a
+program's section (the checkbox above the list) turns it off for that program.
+
+```ini
+[profile 80 m RLA4]
+band = 3.5-3.8
+ant1 = rla4
+rla4_dir1 = 45
+gain1 = -7
+```
 
 ## FoxSDR
 
@@ -419,10 +486,10 @@ powershell -ExecutionPolicy Bypass -File .\build-foxsdr-module.ps1 -FoxsdrInstal
 It reads the ABI from FoxSDR's `SoapySDR.dll`, builds that SoapySDR version and
 the driver, runs the tests, and then:
 
-* copies `rsr200_foxsdr.dll` to `<SettingsFolder>\modules<ABI>` (for example
-  `C:\radio\RSR200_CONFIG\modules0.8`; without `-SettingsFolder` to
-  `%LOCALAPPDATA%\SoapyRSR200\modules<ABI>`),
-* writes `start-foxsdr.cmd` next to that folder and a desktop shortcut
+* copies `rsr200_foxsdr.dll` to `<Rsr200Root>\modules\<ABI>` (for example
+  `C:\radio\RSR200\modules\0.9` with `-Rsr200Root C:\radio\RSR200`, as
+  build-all does; without it to `%LOCALAPPDATA%\SoapyRSR200\modules<ABI>`),
+* writes `start-foxsdr.cmd` (in `<Rsr200Root>\bin`, else next to that folder) and a desktop shortcut
   **FoxSDR (RSR200)** to it. The starter sets `SOAPY_SDR_PLUGIN_PATH` for FoxSDR
   alone and starts `foxsdr-slint.exe` (`-FoxsdrExe cascade.exe` for the older
   program). FoxSDR reads that variable to find extra modules. The starter also
@@ -542,7 +609,7 @@ into `lib\SoapySDR\modules<ABI>` (creating that folder). Writing to
 ## rtl_tcp server (for e.g. welle.io)
 
 [welle.io](https://www.welle.io) (a DAB/DAB+ receiver) has no SoapySDR in its
-Windows build; it takes RTL-SDR, Airspy and **rtl_tcp**. `rsr200_tcp.exe` serves
+Windows build; it takes RTL-SDR, Airspy and **rtl_tcp**. `rsr200_server.exe` serves
 the RSR200 as an rtl_tcp server, so welle.io (or any other rtl_tcp client) can use it
 as it is.
 
@@ -554,7 +621,7 @@ frequencies lie in the 3rd and 4th Nyquist zone; the driver handles that.
 protocol only knows frequency, sample rate and the gain of an RTL-SDR dongle, so
 the rtl_tcp program itself cannot set the antenna, antenna power, RLA4
 direction, VHF preamp, ADC combining or diversity (its gain is only mapped onto
-the ATT roughly, see below). `rsr200_tcp` is therefore a **hub**: it holds the
+the ATT roughly, see below). `rsr200_server` is therefore a **hub**: it holds the
 USB connection, serves the I/Q stream to the rtl_tcp program, and opens a
 **control port** next to it (127.0.0.1:55590) where any number of control tools
 connect at the same time and change these settings while the stream runs:
@@ -581,13 +648,28 @@ What it does:
   command line fixes the input). The bias tee command switches +12 V on the input
   in use.
 * The ADC clock can only be set in 0.1 MHz steps, so 2.048 MSps comes out as
-  2.04844 MSps (131.1 MHz / 64). `rsr200_tcp` resamples to the exact rate the
+  2.04844 MSps (131.1 MHz / 64). `rsr200_server` resamples to the exact rate the
   client asks for.
 * Further settings as `key=value` on the command line (as in the device string,
   e.g. `vhf_preamp=true`, `ftdi_dll=C:\RSR200\FTD3XXWU.dll`), or in the
   [settings file](#settings-file). Without `input1` the input follows the
   frequency (HF1 below 66 MHz, else VHF), until a control tool picks an input
   or diversity (`auto_input=true` on the control port switches it back on).
+* `port2=<port>`: the second port for channel 2 of [two receivers](#two-receivers)
+  (default: main port + 1, `off` = none). A client there switches the RSR200
+  to `dsp_mode=dual`; the main port then carries channel 1. Both run at the
+  main client's rate (the second one is resampled to its own rate if it asks
+  for another).
+* **IQ recording** of what the RSR200 delivers (before resampling and the 8-bit
+  conversion) as 16-bit stereo WAV at the receiver's rate, named like HDSDR's
+  files (`RSR200_20261218_064500Z_7074kHz_RF.wav`, channel 2
+  `RSR200-CH2_...`), so HDSDR, SDR# and others read the frequency. Start and
+  stop it in the panel (Receiver > Record) or schedule it: `record_start=HH:MM`
+  or `YYYY-MM-DD HH:MM` (local time) and `record_minutes=<n>`. Files go to
+  `record_dir` (default `C:\radio\RSR200\recordings`, next to `config`); a
+  new file starts at 2 GiB and when the frequency or rate changes. With
+  nothing connected, a scheduled recording starts the receiver itself.
+  `record_channels=1|2|both`.
 * Control port: `control_port=<port>` (default 55590, `off` = none),
   `control_address=<address>` (default 127.0.0.1; `0.0.0.0` lets other
   computers in, without a password), `panel_dir=<folder>` with the panel's web
@@ -595,7 +677,7 @@ What it does:
 
 ### One section per rtl_tcp program
 
-`rsr200_tcp.exe` reads the section named by `section=<name>`, or `[rsr200_tcp]`
+`rsr200_server.exe` reads the section named by `section=<name>`, or `[rsr200_server]`
 without it. So every rtl_tcp program can have settings of its own, for example
 welle.io always on VHF and a shortwave program on HF1 with the RLA4:
 
@@ -611,8 +693,8 @@ rla4_dir1 = 90
 ```
 
 ```bat
-rsr200_tcp.exe section=welle-io
-rsr200_tcp.exe section=shortwave -p 1235
+rsr200_server.exe section=welle-io
+rsr200_server.exe section=shortwave -p 1235
 ```
 
 Only one program can use the RSR200 at a time, so run one server at a time. A
@@ -620,49 +702,49 @@ different port per section (`-p`) just makes it easy to see in each program whic
 one it is meant for. `start-welle-io.cmd` starts the server with
 `section=welle-io`, and `build-all` puts a `[welle-io]` section with
 `input1 = vhf` into `rsr200.conf`. A file from an earlier version that had these
-lines under `[rsr200_tcp]` is changed to `[welle-io]`.
+lines under `[rsr200_server]` is changed to `[welle-io]`.
 
 ### Build
 
 With Visual Studio 2022 (Build Tools) and CMake; it needs no SoapySDR or vcpkg.
-In PowerShell, in `tools\rsr200_tcp`:
+In PowerShell, in `tools\rsr200_server`:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build-rsr200-tcp.ps1 -Install C:\radio\RSR200_CONFIG -FtdiDll C:\radio\RSR200_CONFIG\FTD3XXWU.dll -WelleIo C:\radio\welle.io
+powershell -ExecutionPolicy Bypass -File .\build-rsr200-server.ps1 -Install C:\radio\RSR200\bin -FtdiDll C:\radio\RSR200\bin\FTD3XXWU.dll -WelleIo C:\radio\welle.io
 ```
 
-It builds `rsr200_tcp.exe` (no Visual C++ runtime needed) and copies it with
-`FTD3XXWU.dll` into the `-Install` folder (it can be the settings folder, as
-in `build-all.example.json`, where `FTD3XXWU.dll` already is). With `-WelleIo` it also writes
+It builds `rsr200_server.exe` (no Visual C++ runtime needed) and copies it with
+`FTD3XXWU.dll` into the `-Install` folder (build-all uses `C:\radio\RSR200\bin`,
+where `FTD3XXWU.dll` already is). With `-WelleIo` it also writes
 `start-welle-io.cmd` there, which starts the server in its own window and then
-welle.io. `build-all.cmd` does the same with `RtlTcp` and `WelleIo` set.
+welle.io. `build-all.cmd` does the same (step `server`) with `WelleIo` set.
 
 ### Build on Linux
 
-`rsr200_tcp` runs on Linux too, with FTDI's **D3XX for Linux** library
+`rsr200_server` runs on Linux too, with FTDI's **D3XX for Linux** library
 (`libftd3xx.so`, from ftdichip.com, *Drivers > D3XX*). It is loaded at run
 time, so it is not needed for building. Needs a C++14 compiler and CMake:
 
 ```sh
-tools/rsr200_tcp/build-linux.sh            # builds tools/rsr200_tcp/out/rsr200_tcp
-sudo tools/rsr200_tcp/build-linux.sh --install   # also /usr/local/bin and the udev rule
+tools/rsr200_server/build-linux.sh            # builds tools/rsr200_server/out/rsr200_server
+sudo tools/rsr200_server/build-linux.sh --install   # also /usr/local/bin and the udev rule
 ```
 
 Then, once:
 
 1. Copy `libftd3xx.so` from FTDI's package to `/usr/local/lib` and run
-   `sudo ldconfig` (or put it next to `rsr200_tcp`, or pass
+   `sudo ldconfig` (or put it next to `rsr200_server`, or pass
    `ftdi_dll=/path/libftd3xx.so`).
 2. The udev rule `60-rsr200.rules` (installed by `--install`) lets the logged-in
    user open the RSR200 without root. Replug the RSR200 afterwards. It covers
    FTDI's FT601 IDs (`0403:601e`, `0403:601f`); `lsusb` shows the RSR200's.
-3. `rsr200_tcp -a 127.0.0.1 -p 1234` - the settings file is
+3. `rsr200_server -a 127.0.0.1 -p 1234` - the settings file is
    `~/.config/SoapyRSR200/rsr200.conf`.
 
 ### Use
 
 1. Close the other programs that use the RSR200.
-2. Run `start-welle-io.cmd` (or start `rsr200_tcp.exe` yourself).
+2. Run `start-welle-io.cmd` (or start `rsr200_server.exe` yourself).
 3. In welle.io, once: **Settings > Hardware**, choose **rtl_tcp**, address
    `127.0.0.1`, port `1234`. Then scan or pick a channel.
 4. For antenna, direction or diversity: open <http://127.0.0.1:55590/> or the
@@ -703,6 +785,7 @@ Files:
 * `src/RSR200Protocol.hpp`: packet layout, commands, replies, sample layouts
 * `src/Receiver.cpp`: the receiver control and IQ buffering, shared by SoapySDR and SDR++
 * `src/UsbTransport.cpp`: FTDI D3XX, loaded at run time (`src/FTD3XXLoader.*`)
+* `src/LanTransport.cpp`: the LAN port (TCP), its blocks handed on as USB-shaped packets
 * `src/SoapyRSR200.cpp`: the SoapySDR device (a thin layer over `Receiver`)
 * `sdrpp/rsr200_source/`: the SDR++ source module, `sdrpp/build-sdrpp-module.ps1` builds it
 * `src/Registration.cpp`: device search and registration as `rsr200`

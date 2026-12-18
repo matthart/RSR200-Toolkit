@@ -15,6 +15,7 @@ set(SRC
     src/main.cpp
     ${RSR200_COMMON}/Receiver.cpp
     ${RSR200_COMMON}/UsbTransport.cpp
+    ${RSR200_COMMON}/LanTransport.cpp
     ${RSR200_COMMON}/FTD3XXLoader.cpp
     ${RSR200_COMMON}/ControlServer.cpp
     ${RSR200_COMMON}/ConfigFile.cpp

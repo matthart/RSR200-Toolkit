@@ -28,10 +28,14 @@ public:
     uint16_t mixMag = 0;
     int16_t mixPhase = 0;
     int mixCount = 0;
-    int32_t lo = 0;
+    int32_t lo = 0, lo1 = 0, lo2 = 0; // last LO, and per channel
     unsigned clock10 = 1250;
     std::atomic<bool> skipCounter{false};
     std::atomic<bool> answer{true};
+    // Packets made between two pauses. On Windows the shortest sleep is 1 to
+    // 15 ms, not 50 µs, so the LAN simulation (128+ packets a block) asks for
+    // a whole block at a time, or a block would take seconds.
+    std::atomic<int> packetsPerPause{1};
 
     void start(PacketHandler onPacket, ErrorHandler) override
     {
@@ -60,7 +64,11 @@ public:
         case CMD_ADC_CLOCK: clock10 = c[5] | (c[6] & 0x7F) << 8; reply[0] = 0xF2; reply[1] = c[5]; reply[2] = c[6]; wr32(reply + 4, n); break;
         case CMD_SET_LO_IP:
             if (c[5] == 9) { mixMag = uint16_t(c[6] | c[7] << 8); mixPhase = int16_t(uint16_t(c[8] | c[9] << 8)); mixCount++; }
-            else lo = int32_t(rd32(&c[6]));
+            else {
+                lo = int32_t(rd32(&c[6]));
+                if (c[5] == 0 || c[5] == 2) lo1 = lo;
+                if (c[5] == 1 || c[5] == 2) lo2 = lo;
+            }
             reply[0] = 0xB0; reply[1] = c[5]; reply[2] = 0; wr32(reply + 4, n); break;
         case CMD_VAR16: {
             uint16_t v = uint16_t(c[6] | c[7] << 8);
@@ -125,7 +133,10 @@ private:
             pkt[USB_HDR_OFFSET + 3] = cmdNum;
             std::memcpy(pkt + USB_CMD_OFFSET, cmd, 8);
             _on(pkt);
-            std::this_thread::sleep_for(std::chrono::microseconds(50));
+            if (++_sincePause >= packetsPerPause) {
+                _sincePause = 0;
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
+            }
         }
     }
 
@@ -133,6 +144,7 @@ private:
     std::thread _t;
     std::atomic<bool> _run{false};
     uint32_t _counter = 1000;
+    int _sincePause = 0;
     uint8_t _cmdNum = 7;
     uint8_t _cmd[8] = {0x00, 0, 0, 0, 0, 0, 0, 0};
 };

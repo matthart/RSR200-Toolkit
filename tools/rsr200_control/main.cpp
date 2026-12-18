@@ -1,10 +1,10 @@
-// RSR200 panel: the control panel in a window of its own, without a browser.
-// It shows the page that the driver (OnAir, SDRangel, FoxSDR ...) or rsr200_tcp
+// RSR200 Control: the control panel in a window of its own, without a browser.
+// It shows the page that the driver (OnAir, SDRangel, FoxSDR ...) or rsr200_server
 // serves on the control port, in the system's web view (WebView2 on Windows,
 // WebKitGTK on Linux). The page sizes the window to its content and the pin
 // button keeps the window on top of the others.
 //
-//   rsr200_panel [port]      (default 55590)
+//   rsr200_control [port]      (default 55590)
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "webview/webview.h"
@@ -23,6 +23,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #else
 #include <arpa/inet.h>
@@ -78,9 +79,9 @@ std::string waitingPage(int port)
            "html,body{margin:0;height:100%;background:#15191f;color:#e6e9ee;font:13px/1.45 'Segoe UI',system-ui,sans-serif}"
            "body{display:flex;flex-direction:column;justify-content:center;gap:8px;padding:0 20px}"
            "b{font-size:15px}span{color:#9aa4b2}i{font-style:normal;color:#f2a93b}</style></head><body>"
-           "<b>RSR200 panel</b><span>Waiting for the receiver on 127.0.0.1:" + std::to_string(port) +
+           "<b>RSR200 Control</b><span>Waiting for the receiver on 127.0.0.1:" + std::to_string(port) +
            ".</span><span>Start a stream with the RSR200 driver (OnAir, SDRangel, FoxSDR ...) or start "
-           "rsr200_tcp. The panel opens by itself.</span><i>&#9679; waiting</i></body></html>";
+           "rsr200_server. The panel opens by itself.</span><i>&#9679; waiting</i></body></html>";
 }
 
 #ifdef _WIN32
@@ -126,7 +127,7 @@ int main(int argc, char **argv)
 
     try {
         webview::webview w(false, nullptr);
-        w.set_title("RSR200 panel");
+        w.set_title("RSR200 Control");
         w.set_size(400, 260, WEBVIEW_HINT_NONE);
         void *window = w.window().value();
 
@@ -152,6 +153,20 @@ int main(int argc, char **argv)
             if (a.size() < 2) return "";
             const int width = std::atoi(a[0].c_str()), height = std::atoi(a[1].c_str());
             if (width >= 200 && height >= 40 && width <= 8000 && height <= 8000) w.set_size(width, height, WEBVIEW_HINT_NONE);
+            return "";
+        });
+        // window.rsr200NativeOpen(url): opens a GitHub page (the update notice) in the default browser.
+        w.bind("rsr200NativeOpen", [&](const std::string &req) -> std::string {
+            const auto a = callArgs(req);
+            if (a.empty() || a[0].compare(0, 19, "https://github.com/") != 0) return "";
+            for (char c : a[0])
+                if (c == '"' || c == '\'' || c == '\\' || c < ' ') return "";
+#ifdef _WIN32
+            ShellExecuteA(nullptr, "open", a[0].c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#else
+            const std::string cmd = "xdg-open '" + a[0] + "' >/dev/null 2>&1 &";
+            if (std::system(cmd.c_str()) != 0) std::fprintf(stderr, "rsr200_control: could not open %s\n", a[0].c_str());
+#endif
             return "";
         });
         w.bind("rsr200NativeOnTop", [&](const std::string &req) -> std::string {
@@ -201,12 +216,12 @@ int main(int argc, char **argv)
 #endif
     } catch (const std::exception &e) {
 #ifdef _WIN32
-        MessageBoxA(nullptr, (std::string("The RSR200 panel could not open its window:\n") + e.what() +
+        MessageBoxA(nullptr, (std::string("RSR200 Control could not open its window:\n") + e.what() +
                               "\n\nIt needs the Microsoft Edge WebView2 Runtime (part of Windows 10 and 11).")
                                  .c_str(),
-                    "RSR200 panel", MB_ICONERROR);
+                    "RSR200 Control", MB_ICONERROR);
 #else
-        std::fprintf(stderr, "rsr200_panel: %s\n", e.what());
+        std::fprintf(stderr, "rsr200_control: %s\n", e.what());
 #endif
         return 1;
     }

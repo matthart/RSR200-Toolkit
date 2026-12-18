@@ -1,7 +1,7 @@
 # Builds and installs the RSR200 driver for every program you use, in one go:
 # OnAir-SDR (MSYS2 UCRT64), SDRangel, FoxSDR and SDR++ (Visual Studio), and
-# rsr200_tcp.exe, the rtl_tcp server for welle.io, and rsr200_panel.exe, the
-# control panel (into the "Settings" folder, or "Panel" if set).
+# rsr200_server.exe, the rtl_tcp server for welle.io, and rsr200_control.exe, the
+# control panel (into <Root>\bin, see below).
 #
 # The folders come from build-all.json next to this script (copy
 # build-all.example.json and edit it). A program whose folder is empty or
@@ -20,8 +20,9 @@ param(
     [string[]]$Only = @()
 )
 $ErrorActionPreference = "Stop"
-# -Only onair,sdrpp (names: onair, sdrangel, foxsdr, sdrpp, rtltcp, panel) arrives as one string through powershell -File.
-$Only = @($Only | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ -ne "" })
+# -Only onair,sdrpp (names: onair, sdrangel, foxsdr, sdrpp, server, control) arrives as one string through powershell -File.
+$Only = @($Only | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ -ne "" } |
+    ForEach-Object { if ($_ -eq "rtltcp") { "server" } elseif ($_ -eq "panel") { "control" } else { $_ } })
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($Config -eq "") { $Config = Join-Path $root "build-all.json" }
 if (-not (Test-Path $Config)) {
@@ -39,11 +40,44 @@ function Get-Setting([string]$name, [string]$default = "") {
 }
 function Wanted([string]$name) { return ($Only.Count -eq 0) -or ($Only -contains $name) }
 
+# One folder for everything of the RSR200 that is not inside a program's folder:
+#   <Root>\bin      rsr200_server.exe, rsr200_control.exe, FTD3XXWU.dll, start-*.cmd
+#   <Root>\config   rsr200.conf
+#   <Root>\modules  the FoxSDR driver, one folder per SoapySDR ABI
+# Up to now that was one flat folder ("Settings", e.g. C:\radio\RSR200_CONFIG):
+# it is moved once, and build-all.json gets "Root" instead.
+$rsrRoot = Get-Setting "Root"
+$oldFolder = Get-Setting "Settings"
+if (-not $rsrRoot) {
+    $rsrRoot = if ($oldFolder) { Join-Path (Split-Path -Parent $oldFolder) "RSR200" } else { "C:\radio\RSR200" }
+    $newCfg = [ordered]@{ Root = $rsrRoot }
+    foreach ($p in $cfg.PSObject.Properties) {
+        if ($p.Name -in "Settings", "RtlTcp", "Panel") { continue }
+        if ($p.Name -eq "FtdiDll" -and $oldFolder -and ([string]$p.Value).StartsWith($oldFolder, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $newCfg[$p.Name] = $p.Value
+    }
+    Copy-Item $Config "$Config.bak" -Force
+    $newCfg | ConvertTo-Json | Set-Content -Encoding ASCII $Config
+    $cfg = Get-Content -Raw $Config | ConvertFrom-Json
+    Write-Host "build-all.json now has Root = $rsrRoot (the old file is build-all.json.bak)." -ForegroundColor Cyan
+}
+if ($oldFolder -and (Test-Path $oldFolder) -and
+    ([System.IO.Path]::GetFullPath($oldFolder).TrimEnd('\') -ne [System.IO.Path]::GetFullPath($rsrRoot).TrimEnd('\'))) {
+    & (Join-Path $root "tools\migrate-install.ps1") -Old $oldFolder -Rsr200Root $rsrRoot
+    if ($Only.Count -gt 0) {
+        Write-Host "The folders moved: run build-all once without -Only, so every starter and shortcut points to $rsrRoot." -ForegroundColor Yellow
+    }
+}
+$bin = Join-Path $rsrRoot "bin"
+$configDir = Join-Path $rsrRoot "config"
+foreach ($d in $bin, $configDir, (Join-Path $rsrRoot "modules")) {
+    if (-not (Test-Path $d)) { [void][System.IO.Directory]::CreateDirectory($d) }
+}
+
 # FTDI's FTD3XXWU.dll (64 bit) cannot come with this project: FTDI's licence
 # does not allow passing it on, so you download it yourself. Without it
 # nothing can open the RSR200, so the script stops here before building.
-$ftdiDll = Get-Setting "FtdiDll"
-if (-not $ftdiDll -and (Get-Setting "Settings")) { $ftdiDll = Join-Path (Get-Setting "Settings") "FTD3XXWU.dll" }
+$ftdiDll = Get-Setting "FtdiDll" (Join-Path $bin "FTD3XXWU.dll")
 $ftdiMissing = [bool]($ftdiDll -and -not (Test-Path $ftdiDll))
 function Show-FtdiNote {
     Write-Host ""
@@ -80,12 +114,9 @@ function Run-Step([string]$name, [scriptblock]$body) {
     }
 }
 
-# --- Settings folder: rsr200.conf and the FoxSDR module, e.g. C:\radio\RSR200_CONFIG ---
-$settings = Get-Setting "Settings"
-if ($settings) {
-    Run-Step "Settings" {
-        & (Join-Path $root "tools\setup-settings.ps1") -Folder $settings -FtdiDll $ftdiForSteps
-    }
+# --- Settings file: <Root>\config\rsr200.conf ---
+Run-Step "Settings" {
+    & (Join-Path $root "tools\setup-settings.ps1") -Folder $configDir -FtdiDll $ftdiForSteps
 }
 
 # --- OnAir-SDR: MinGW (MSYS2 UCRT64) against SoapySDR 0.8, as OnAir's own build ---
@@ -122,7 +153,7 @@ if ($sdrangel -and (Wanted "sdrangel")) {
 $foxsdr = Get-Setting "FoxSDR"
 if ($foxsdr -and (Wanted "foxsdr")) {
     Run-Step "FoxSDR" {
-        & (Join-Path $root "foxsdr\build-foxsdr-module.ps1") -FoxsdrInstall $foxsdr -FtdiDll $ftdiForSteps -SettingsFolder $settings
+        & (Join-Path $root "foxsdr\build-foxsdr-module.ps1") -FoxsdrInstall $foxsdr -FtdiDll $ftdiForSteps -Rsr200Root $rsrRoot
     }
 }
 
@@ -134,19 +165,17 @@ if ($sdrpp -and (Wanted "sdrpp")) {
     }
 }
 
-# --- welle.io (and other rtl_tcp clients): rsr200_tcp.exe, an rtl_tcp server ---
-$rtltcp = Get-Setting "RtlTcp"
-if ($rtltcp -and (Wanted "rtltcp")) {
-    Run-Step "rsr200_tcp" {
-        & (Join-Path $root "tools\rsr200_tcp\build-rsr200-tcp.ps1") -Install $rtltcp -FtdiDll $ftdiForSteps -WelleIo (Get-Setting "WelleIo")
+# --- welle.io (and other rtl_tcp clients): rsr200_server.exe, an rtl_tcp server ---
+if (Wanted "server") {
+    Run-Step "server" {
+        & (Join-Path $root "tools\rsr200_server\build-rsr200-server.ps1") -Install $bin -FtdiDll $ftdiForSteps -WelleIo (Get-Setting "WelleIo")
     }
 }
 
-# --- the control panel app (for every program): rsr200_panel.exe + desktop shortcut ---
-$panel = Get-Setting "Panel" (Get-Setting "Settings")
-if ($panel -and (Wanted "panel")) {
-    Run-Step "panel" {
-        & (Join-Path $root "tools\rsr200_panel\build-rsr200-panel.ps1") -Install $panel
+# --- the control panel app (for every program): rsr200_control.exe + desktop shortcut ---
+if (Wanted "control") {
+    Run-Step "control" {
+        & (Join-Path $root "tools\rsr200_control\build-rsr200-control.ps1") -Install $bin
     }
 }
 

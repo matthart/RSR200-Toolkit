@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -126,6 +127,10 @@ private:
         } catch (const std::exception &e) {
             flog::error("RSR200: {0}", e.what());
         }
+        // The LAN port (TCP 55557): always offered, the address is set below the list
+        devices.push_back(LAN_ID);
+        devicesTxt += "RSR200 over LAN";
+        devicesTxt += '\0';
     }
 
     void select(const std::string &serial)
@@ -168,6 +173,8 @@ private:
         if (!c.contains("autoAtt")) c["autoAtt"] = 0;
         if (!c.contains("gpsControl")) c["gpsControl"] = true;
         if (!c.contains("iqSwap")) c["iqSwap"] = false;
+        const std::string lanAddress = config.conf.value("lanAddress", std::string("192.168.1.10"));
+        std::snprintf(lanAddr, sizeof(lanAddr), "%s", lanAddress.c_str());
         adcClock = std::clamp<int>(c["adcClock"], 70, 200);
         decimExp = std::clamp<int>(c["decimExp"], 0, int(rsr200::MAX_DECIM_EXP));
         input1 = std::clamp<int>(c["input1"], 0, 1);
@@ -229,7 +236,7 @@ private:
         auto _this = (RSR200SourceModule *)ctx;
         if (_this->running) return;
         if (_this->selected.empty()) {
-            flog::error("RSR200: no receiver found. Is FTD3XXWU.dll (64 bit) next to sdrpp.exe?");
+            flog::error("RSR200: no receiver found. Is FTD3XXWU.dll (64 bit) next to sdrpp.exe? For LAN pick \"RSR200 over LAN\".");
             return;
         }
         rsr200::Args args;
@@ -252,7 +259,7 @@ private:
         args["div_phase"] = std::to_string(_this->divPhase);
         args["frequency"] = std::to_string(_this->freq);
         try {
-            auto transport = rsr200::openUsb(_this->selected, -1, "");
+            auto transport = _this->selected == LAN_ID ? rsr200::openLan(_this->lanAddr) : rsr200::openUsb(_this->selected, -1, "");
             _this->rx.reset(new rsr200::Receiver(std::move(transport), args,
                                                  [_this](rsr200::LogLevel level, const std::string &msg) {
                                                      sdrppLog(level, msg);
@@ -273,6 +280,34 @@ private:
         _this->worker = std::thread(&RSR200SourceModule::workerLoop, _this);
         _this->startControl();
         flog::info("RSR200: started, serial {0}, firmware {1}", _this->rx->serial(), _this->rx->firmwareText());
+    }
+
+    // The panel's USB / LAN choice while running: move the receiver, and keep
+    // the choice (device and address) for the next start.
+    std::string relink(const std::string &value)
+    {
+        std::string low = value;
+        for (auto &ch : low) ch = char(std::tolower(uint8_t(ch)));
+        const bool usb = low.empty() || low == "off" || low == "usb" || low == "false";
+        std::string usbSerial;
+        for (const auto &d : devices)
+            if (d != LAN_ID) { usbSerial = d; break; }
+        if (usb && usbSerial.empty()) return "no USB receiver in SDR++'s list (FTD3XXWU.dll next to sdrpp.exe?)";
+        rsr200::Args openArgs;
+        openArgs["serial"] = selected == LAN_ID ? usbSerial : selected;
+        std::string e = rsr200::receiverRelink(*rx, value, openArgs);
+        if (!e.empty()) return e;
+        const std::string now = usb ? openArgs["serial"] : std::string(LAN_ID);
+        config.acquire();
+        if (now != selected) config.conf["devices"][now] = config.conf["devices"][selected]; // same settings on the new link
+        config.conf["device"] = now;
+        if (!usb) config.conf["lanAddress"] = value;
+        config.release(true);
+        if (!usb) std::snprintf(lanAddr, sizeof(lanAddr), "%s", value.c_str());
+        selected = now;
+        auto it = std::find(devices.begin(), devices.end(), now);
+        if (it != devices.end()) devId = int(it - devices.begin());
+        return "";
     }
 
     static void stop(void *ctx)
@@ -345,6 +380,7 @@ private:
             // These change the sample rate, which SDR++ has to know: they stay in SDR++'s menu.
             if (key == "adc_clock" || key == "auto_clock" || key == "bits")
                 return "set in SDR++ (source menu, while stopped)";
+            if (key == "lan") return relink(value);
             return rsr200::receiverControlSet(*rx, key, value);
         };
         control.reset(new rsr200::ControlServer(std::move(h), sdrppLog));
@@ -412,6 +448,15 @@ private:
             config.acquire();
             config.conf["device"] = _this->selected;
             config.release(true);
+        }
+        if (_this->selected == LAN_ID) {
+            SmGui::LeftLabel("IP address");
+            SmGui::FillWidth();
+            if (SmGui::InputText(CONCAT("##_rsr200_lan_", n), _this->lanAddr, sizeof(_this->lanAddr))) {
+                config.acquire();
+                config.conf["lanAddress"] = std::string(_this->lanAddr);
+                config.release(true);
+            }
         }
 
         SmGui::LeftLabel("ADC clock (MHz)");
@@ -611,6 +656,8 @@ private:
 
     std::vector<std::string> devices;
     std::string devicesTxt, ratesTxt, selected;
+    static constexpr const char *LAN_ID = "lan"; // the LAN entry of the device list
+    char lanAddr[64] = "192.168.1.10";
     int devId = 0, rateId = 0;
     int adcClock = 125, decimExp = 3, input1 = 0, input2 = 0, dsp = 0, bits = 0, autoAtt = 0;
     int ant[2] = {0, 0};

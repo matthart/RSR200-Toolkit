@@ -7,7 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E %3Crect x='2' y='2' width='60' height='60' rx='14' fill='%2315191f' stroke='%232b323c' stroke-width='2'/%3E %3Cg fill='none' stroke='%23f2a93b' stroke-linecap='round' stroke-linejoin='round'%3E %3Cpath d='M24.2 14.2a11 11 0 0 0 0 15.6M39.8 14.2a11 11 0 0 1 0 15.6' stroke-width='3.5'/%3E %3Cpath d='M18.5 8.5a19 19 0 0 0 0 27M45.5 8.5a19 19 0 0 1 0 27' stroke-width='3.5' opacity='.55'/%3E %3Cpath d='M32 26v28M24 55l8-15 8 15' stroke-width='4'/%3E %3C/g%3E %3Ccircle cx='32' cy='22' r='4.5' fill='%23f2a93b'/%3E %3C/svg%3E">
 <!--
   RSR200 control panel: one page for both hosts, the SoapySDR driver (OnAir,
-  SDRangel, FoxSDR ...) and rsr200_tcp. It talks to the control port over the
+  SDRangel, FoxSDR ...) and rsr200_server. It talks to the control port over the
   WebSocket /ws of the page's own address; protocol: docs/control-protocol.md.
   No external files: the hosts serve it from memory.
   SPDX-License-Identifier: GPL-3.0-or-later
@@ -55,6 +55,16 @@ body.fit{overflow-x:hidden}
 .banner{display:flex;flex-direction:column;gap:2px;padding:10px 12px;background:#1c2027}
 .banner.external{background:#123224}.banner.host{background:#33270f}
 .banner b{font-size:13px}.banner span{font-size:12px;color:var(--soft)}
+.alert{display:flex;flex-direction:column;gap:2px;padding:8px 12px;border-top:1px solid var(--line)}
+.alert b{font-size:13px}.alert span{font-size:12px;color:var(--soft)}.alert a{color:var(--acc)}
+.alert.warm{background:#3d2e0c}.alert.warm b{color:#f2b84b}
+.alert.hot{background:#4a1414}.alert.hot b{color:#ff8a80}
+.alert.info{background:#14263d}
+.app.al-warm{border-color:#c98a1a}.app.al-hot{border-color:#e0453a;box-shadow:0 0 0 2px #e0453a}
+.app.al-warm>.head{background:#2e250f}.app.al-hot>.head{background:#3d1212}
+.app.al-warm .dot{background:#f2b84b}.app.al-hot .dot{background:#ff5a4f;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.25}}
+.alert-chip{border:0;font-size:12px}.alert-chip.warm{background:#c98a1a;color:#111}.alert-chip.hot{background:#e0453a;color:#fff}.alert-chip.info{background:#2a4a75;color:#fff}
 .pbar{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line);background:var(--head)}
 .pbar select{flex-grow:1}
 .changed{font-size:11px;color:var(--acc)}
@@ -114,12 +124,21 @@ fieldset:disabled .pad{cursor:not-allowed}
 .prow .name{flex-grow:1;min-width:0;height:30px;text-align:left;padding:0 10px;border-radius:6px;font-size:12px;background:var(--panel);color:#cdd4de;border:1px solid var(--line2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prow .name.on{background:var(--sel);color:#fff;border-color:var(--acc)}
 .prow input{flex-grow:1}
+.prow.band{padding-left:10px;margin-top:-2px}
+.prow.band .lbl{font-size:11px;color:var(--dim)}
+.bandbtn{height:24px;padding:0 8px;border-radius:12px;font-size:11px;background:transparent;color:var(--dim);border:1px dashed var(--line2)}
+.bandbtn.set{border-style:solid;color:var(--soft)}.bandbtn.on{border-color:var(--ok);color:var(--ok)}
 .star{height:30px;padding:0 8px;border-radius:6px;font-size:11px;background:transparent;color:var(--dim);border:1px solid var(--line2);white-space:nowrap}
 .star.on{background:#33270f;color:var(--acc);border-color:var(--acc)}
 .tiny{height:30px;min-width:30px;display:flex;align-items:center;justify-content:center;border-radius:6px;border:1px solid var(--line2);background:var(--panel);font-size:12px;padding:0 6px}
 .tiny svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .chip{font-size:10px;font-weight:600;padding:3px 6px;border-radius:4px;background:#1f252d;color:#6b7480}
 .chip.on{background:var(--bad);color:#1a0705}
+.chip.rec{border:0;cursor:pointer;font-family:inherit;height:auto;line-height:1.4}
+.chip.rec.on{background:#e5483d;color:#fff}
+.grid2.dual{align-items:start}
+.dualcol{gap:10px;min-width:0}
+.note.bad{color:#ff8a7a}
 .lvls{display:flex;gap:2px;padding:3px;border-radius:8px;background:var(--well)}
 .lvls button{width:32px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;border:0;background:transparent;color:var(--dim);padding:0}
 .lvls button.on{background:var(--sel);color:var(--acc)}
@@ -153,12 +172,15 @@ let ws = null, wsOpen = false;
 const logLines = [];
 const hist = { temp: [], gps: [], level: [] }; // samples every 10 s, last 30 min
 const counters = { ov1: 0, ov2: 0, aaOn: 0, aaAll: 0, pps: null, lastPackets: null, lastAt: 0 };
-const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'status', goal: 'cancel', onTop: false, stripWidth: 1100 }, loadPrefs());
+const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'status', goal: 'cancel', onTop: false, stripWidth: 1100,
+  tempWarm: 65, tempHot: 75, gpsWarn: true, ovWarn: true, updateCheck: true }, loadPrefs());
 ui.tab = null;           // set from the receiver on connect
+let bandEdit = null, bandText = '';
 let lastRxTab = null, editing = null, renameText = '', newName = '', confirmDel = null, pad = null, sweep = null;
 
-function loadPrefs() { try { return JSON.parse(localStorage.getItem('rsr200-panel') || '{}'); } catch (e) { return {}; } }
-function savePrefs() { try { localStorage.setItem('rsr200-panel', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal, onTop: ui.onTop, stripWidth: ui.stripWidth })); } catch (e) {} }
+function loadPrefs() { try { return JSON.parse(localStorage.getItem('rsr200-control') || '{}'); } catch (e) { return {}; } }
+function savePrefs() { try { localStorage.setItem('rsr200-control', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal, onTop: ui.onTop, stripWidth: ui.stripWidth,
+  tempWarm: ui.tempWarm, tempHot: ui.tempHot, gpsWarn: ui.gpsWarn, ovWarn: ui.ovWarn, updateCheck: ui.updateCheck })); } catch (e) {} }
 
 // ---------------------------------------------------------------- connection
 function wsUrl() {
@@ -213,6 +235,7 @@ function onLine(line) {
     if (key === 'control') conn = val === 'external' ? 'external' : 'host';
     if (key === 'overload1' && val === 'true' && old !== 'true') counters.ov1++;
     if (key === 'overload2' && val === 'true' && old !== 'true') counters.ov2++;
+    if ((key === 'overload1' || key === 'overload2') && val === 'true') ovSeen(key.slice(-1));
     scheduleRender();
   } else if (line.startsWith('RSR200 ')) {
     const m = /host=(\S+)/.exec(line), v = /version=(\S+)/.exec(line);
@@ -239,7 +262,7 @@ function clock() { const d = new Date(); return [d.getHours(), d.getMinutes(), d
 function rxTab() {
   const d = K.dsp_mode;
   if (d === 'separate') return 'hf2';
-  if (d === 'diversity' || d === 'serial_lower' || d === 'serial_upper') return 'both';
+  if (d === 'diversity' || d === 'serial_lower' || d === 'serial_upper' || d === 'dual') return 'both';
   return K.input1 === 'vhf' ? 'vhf' : 'hf1';
 }
 function follow() {
@@ -270,7 +293,7 @@ const has = (k) => k in K;
 const locked = () => conn !== 'external';
 function hostTitle() {
   const n = hostName.toLowerCase();
-  return { onair: 'OnAir', sdrangel: 'SDRangel', cascade: 'FoxSDR', sdrpp: 'SDR++', rsr200_tcp: 'rsr200_tcp', soapysdrutil: 'SoapySDRUtil', 'welle-io': 'welle.io' }[n] || hostName || 'The program';
+  return { onair: 'OnAir', sdrangel: 'SDRangel', cascade: 'FoxSDR', sdrpp: 'SDR++', rsr200_server: 'rsr200_server', soapysdrutil: 'SoapySDRUtil', 'welle-io': 'welle.io' }[n] || hostName || 'The program';
 }
 function mhz(hz, digits) {
   const n = Number(hz); if (!hz || !isFinite(n)) return '–';
@@ -288,7 +311,7 @@ const I = {
   up: icon('<path d="M6 15l6-6 6 6"/>'), down: icon('<path d="M6 9l6 6 6-6"/>'),
   edit: icon('<path d="M4 20h4L19 9l-4-4L4 16z"/>'), del: icon('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'),
 };
-let toastTimer = 0;
+let toastTimer = 0, lanIp = '';
 function toast(text, info) {
   const t = document.getElementById('toast') || (pipWin && pipWin.document.getElementById('toast'));
   const el = (pipWin && pipWin.document.getElementById('toast')) || t;
@@ -303,21 +326,88 @@ const COMBOS = {
   serial_upper: ['Serial up', 'SerU', 'Serial upper: one antenna, ADCs take turns', 'Like Serial lower, but it damps the neighbouring Nyquist zone above instead.', 'Use when you listen just below a multiple of half the ADC clock and see mirror signals.'],
   diversity: ['Diversity', 'Div', 'Diversity: two antennas', 'HF1 and HF2 each go to their own ADC. HF2 is shifted in phase and level and then added to HF1, so an interferer that reaches both antennas can be cancelled, or a wanted signal added up.', 'Use with two antennas a few metres or more apart, for local noise (power line, switching supplies).'],
   separate: ['CH2 alone', 'Sep', 'CH2 alone: HF2 only', 'Only channel 2, the HF2 input, goes to the program. HF1 is idle.', 'The same as the HF2 tab.'],
+  dual: ['Two receivers', 'Dual', 'Two receivers: CH1 and CH2 on their own', 'Each ADC is a receiver of its own, with its own antenna, attenuator and frequency. The program gets two streams: SDRangel two SoapySDR channels, rsr200_server a second port for channel 2.', 'Use to watch two bands at once, e.g. 40 m on HF1 and 20 m on HF2.'],
 };
+// Two receivers only where the program can take a second stream
+const comboKeys = () => Object.keys(COMBOS).filter((m) => m !== 'dual' || K.dual_streams === 'true' || K.dsp_mode === 'dual');
 const TABS = [['vhf', 'VHF', '66–250'], ['hf1', 'HF1', '0–66'], ['hf2', 'HF2', '0–66'], ['both', 'HF1+2', 'Combine'], ['rx', 'Receiver', 'Info']];
 const TABNAME = { vhf: 'VHF', hf1: 'HF1', hf2: 'HF2', both: 'HF1+2', rx: 'Receiver' };
 const SUPPLY = { off: 'no supply', '12v': '+12 V', rla4: 'RLA4' };
+
+// ---------------------------------------------------------------- warnings
+// Temperature (FPGA, thresholds in the Settings sub-tab), GPS clock correction
+// missing while GPS control is on (after a minute, so a fresh start can lock),
+// and a newer release on GitHub. The worst one colours the panel's head.
+let gpsBadSince = 0, update = null;
+function alerts() {
+  const out = [];
+  if (conn === 'offline') return out;
+  const t = K.temperature === '' || K.temperature === undefined ? null : num(K.temperature, NaN);
+  if (t !== null && isFinite(t)) {
+    if (t >= ui.tempHot) out.push({ lvl: 'hot', title: 'Receiver hot: ' + t.toFixed(0) + ' °C', text: 'Above ' + ui.tempHot + ' °C. Give the RSR200 air, or switch it off for a while.' });
+    else if (t >= ui.tempWarm) out.push({ lvl: 'warm', title: 'Receiver warm: ' + t.toFixed(0) + ' °C', text: 'Above ' + ui.tempWarm + ' °C (red from ' + ui.tempHot + ' °C).' });
+  }
+  const gpsBad = K.gps_control === 'true' && has('gps_locked') && K.gps_locked !== 'true';
+  if (!gpsBad) gpsBadSince = 0; else if (!gpsBadSince) gpsBadSince = Date.now();
+  if (ui.gpsWarn && gpsBad && Date.now() - gpsBadSince > 60000)
+    out.push({ lvl: 'warm', title: 'No GPS clock correction', text: 'The receiver gets no valid GPS value (−4096 Hz): check the GPS antenna. The clock runs free, so frequencies can be off by a few Hz.' });
+  if (ui.ovWarn) {
+    const now = Date.now(), ch = [1, 2].filter((c) => K['overload' + c] === 'true' || now - ovAt[c] < 5000);
+    if (ch.length) out.push({ lvl: 'hot', title: 'ADC overload ' + ch.map((c) => 'CH' + c).join(' + '), text: 'The signal is too strong for the ADC, which distorts everything on the band: lower the ATT' + (K.vhf_preamp === 'true' ? ', switch off the VHF preamp' : '') + ', or turn on the auto attenuator (Receiver > Settings).' });
+  }
+  if (update) out.push({ lvl: 'info', title: 'RSR200 ' + update.version + ' available', text: 'You run ' + update.current + '.', link: update.url });
+  return out;
+}
+// ADC overload: the warning stays 5 s after the last overload report, so a
+// short one is still seen.
+const ovAt = { 1: 0, 2: 0 };
+let ovTimer = 0;
+function ovSeen(c) {
+  ovAt[c] = Date.now();
+  clearTimeout(ovTimer); ovTimer = setTimeout(scheduleRender, 5100);
+}
+function alertLevel() {
+  const a = alerts();
+  return a.some((x) => x.lvl === 'hot') ? 'hot' : a.some((x) => x.lvl === 'warm') ? 'warm' : '';
+}
+function alertsHtml() {
+  return alerts().map((a) => '<div class="alert ' + a.lvl + '" role="' + (a.lvl === 'info' ? 'status' : 'alert') + '"><b>' + esc(a.title) + '</b><span>' + esc(a.text)
+    + (a.link ? ' <a href="' + esc(a.link) + '" data-act="openUrl" data-v="' + esc(a.link) + '">Release notes and download</a>' : '') + '</span></div>').join('');
+}
+function verParts(v) { return String(v || '').replace(/^v/i, '').split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0); }
+function newer(a, b) { const x = verParts(a), y = verParts(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; }
+// Asks GitHub once at start and then once a day; it never downloads or installs anything.
+async function checkUpdate() {
+  if (!ui.updateCheck) { update = null; return; }
+  const current = K.driver_version || hostVersion;
+  if (!current) { setTimeout(checkUpdate, 15000); return; }
+  try {
+    const r = await fetch('https://api.github.com/repos/r0tw4n9/SoapyRSR200/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+    if (r.ok) {
+      const j = await r.json();
+      update = j.tag_name && newer(j.tag_name, current) ? { version: j.tag_name.replace(/^v/i, ''), current: current, url: j.html_url } : null;
+      render();
+    }
+  } catch (e) { /* offline: try again tomorrow */ }
+  setTimeout(checkUpdate, 24 * 3600 * 1000);
+}
+function openUrl(u) {
+  if (!/^https:\/\/github\.com\//.test(u)) return;
+  if (typeof window.rsr200NativeOpen === 'function') window.rsr200NativeOpen(u);
+  else window.open(u, '_blank', 'noopener');
+}
 
 function statusTitle() { return { external: 'Panel in control', host: hostTitle() + ' is in control', offline: 'Not connected' }[conn]; }
 function statusText() {
   if (conn === 'external') return 'Changes reach the receiver at once.';
   if (conn === 'host') return 'Read-only. In ' + hostTitle() + "'s RSR200 settings set Control to External panel.";
-  return 'Start a stream with the RSR200 driver (OnAir, SDRangel, FoxSDR ...) or start rsr200_tcp. The panel connects by itself.';
+  return 'Start a stream with the RSR200 driver (OnAir, SDRangel, FoxSDR ...) or start rsr200_server. The panel connects by itself.';
 }
 const ch = (tab) => (tab === 'hf2' ? '2' : '1');
 function useSummary() {
   const t = rxTab();
   if (t === 'both') {
+    if (K.dsp_mode === 'dual') return 'CH1 ' + mhz(K.frequency, 3) + ' · CH2 ' + (K.input2 === 'ch1' ? 'CH1 input' : 'HF2') + ' ' + mhz(K.frequency2, 3);
     if (K.dsp_mode === 'diversity') return 'Diversity · ' + num(K.div_phase, 0).toFixed(1) + '° · HF2 ' + fmtBal(bal()) + ' dB' + (K.level ? ' · ' + num(K.level, 0).toFixed(1) + ' dBFS' : '');
     return COMBOS[K.dsp_mode][0] + ' · ' + (K.input1 === 'vhf' ? 'VHF' : 'HF1');
   }
@@ -397,12 +487,33 @@ function padPos() {
 function bothTab() {
   const mode = K.dsp_mode || 'parallel', cc = COMBOS[mode] || COMBOS.parallel;
   const h = '<span class="cap">How the two ADCs work together</span><div class="combos">'
-    + Object.keys(COMBOS).map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" aria-pressed="' + (mode === m) + '" data-act="combo" data-v="' + m + '" style="height:34px">' + COMBOS[m][0] + '</button>').join('') + '</div>'
+    + comboKeys().map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" aria-pressed="' + (mode === m) + '" data-act="combo" data-v="' + m + '" style="height:34px">' + COMBOS[m][0] + '</button>').join('') + '</div>'
     + '<div class="card combo-text"><b>' + cc[2] + '</b><span>' + cc[3] + '</span><i>' + cc[4] + '</i></div>';
+  if (mode === 'dual') return ui.view === 'strip' ? [h, dualCol('1'), dualCol('2')] : [h, '<div class="grid2 dual">' + dualCol('1') + dualCol('2') + '</div>'];
   if (mode !== 'diversity') return [h];
   const dv = diversity();
   // window: one column in this order; strip: three columns (modes | meter and buttons | pad)
   return ui.view === 'strip' ? [h, dv[0] + dv[2], dv[1]] : [h + dv[0], dv[1], dv[2]];
+}
+
+// One receiver of "Two receivers": input, frequency, supply, direction, ATT, level
+function dualCol(c) {
+  const a = K['ant' + c] || 'off', att = num(K['gain' + c], 0), f = c === '1' ? K.frequency : K.frequency2;
+  const lvRaw = c === '1' ? K.level : K.level2, lv = lvRaw === '' || lvRaw === undefined ? null : num(lvRaw, null);
+  const inputs = c === '1' ? [['input1', 'hf1', 'HF1'], ['input1', 'vhf', 'VHF']] : [['input2', 'hf2', 'HF2'], ['input2', 'ch1', 'CH1 input']];
+  const client = c === '1' ? K.client : K.client2;
+  let h = '<div class="card dualcol"><div class="between"><b>CH' + c + '</b><span class="mono" style="font-size:15px;color:var(--acc)">' + mhz(f, 4) + '</span></div>';
+  if (has('listen2')) h += '<span class="note">' + (client ? 'tuned by ' + esc(client) + (c === '2' ? ' on port ' + esc((K.listen2 || '').split(':').pop()) : '') : (c === '2' ? 'connect an rtl_tcp program to port ' + esc((K.listen2 || '').split(':').pop()) : 'no client')) + '</span>';
+  h += '<div class="seg" style="grid-template-columns:1fr 1fr">' + inputs.map(([k, v, l]) => '<button class="ctl' + ((K[k] || (c === '1' ? 'hf1' : 'hf2')) === v ? ' on' : '') + '" data-act="set" data-k="' + k + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>'
+    + '<div class="seg" style="grid-template-columns:repeat(3,1fr)">' + [['off', 'Off'], ['12v', '+12 V'], ['rla4', 'RLA4']].map(([v, l]) => '<button class="ctl' + (a === v ? ' on' : '') + '" aria-pressed="' + (a === v) + '" aria-label="CH' + c + ' supply ' + l + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
+  if (a === 'rla4') { const d = num(K['rla4_dir' + c], 0); h += '<div class="row"><span class="lbl">Direction</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.max(0, d - 15) + '" aria-label="CH' + c + ' turn 15 degrees left">‹</button><span class="mono" style="font-size:15px;color:var(--acc);width:44px;text-align:center">' + d.toFixed(0) + '°</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.min(180, d + 15) + '" aria-label="CH' + c + ' turn 15 degrees right">›</button></div>'; }
+  if (c === '1' && K.input1 === 'vhf') h += chk('vhf_preamp', 'VHF preamp +24 dB');
+  h += '<div class="col"><div class="between"><label for="datt' + c + '" class="cap">ATT</label><span class="mono" id="dattv' + c + '">' + signed(att) + ' dB</span></div>'
+    + '<input id="datt' + c + '" class="ctl" type="range" min="-28" max="7" step="1" value="' + att + '" data-range="gain' + c + '" data-label="dattv' + c + '"></div>';
+  const w = lv === null ? 0 : Math.max(0, Math.min(100, (lv + 90) / 90 * 100));
+  h += '<div class="col" style="gap:4px"><div class="between"><span class="dim" style="font-size:12px">Level</span><span class="mono">' + (lv === null ? 'no stream' : lv.toFixed(1) + ' dBFS') + '</span></div><div class="meter"><div style="width:' + w.toFixed(1) + '%"></div></div></div>'
+    + (K['overload' + c] === 'true' ? '<span class="note bad">ADC ' + c + ' overload: more ATT</span>' : '');
+  return h + '</div>';
 }
 
 function meterHtml() {
@@ -442,7 +553,7 @@ function stats() {
   const list = [
     ['Temperature', temp, ''], ['GPS', gps, K.gps_locked === 'true' ? 'good' : 'warn'],
     ['ADC clock', num(K.adc_clock, 0).toFixed(1) + ' MHz', ''], ['Sample rate', msps(K.rate_actual || K.sample_rate), ''],
-    ['Tuned (from ' + hostTitle() + ')', mhz(K.frequency), ''], ['Overload', ov || 'none', ov ? 'bad' : ''],
+    ['Centre frequency (from ' + hostTitle() + ')', mhz(K.frequency), ''], ['Overload', ov || 'none', ov ? 'bad' : ''],
     ['Auto ATT', aa, K.auto_att_active === 'true' ? 'warn' : ''], ['Packets / lost', group(K.packets) + ' / ' + group(K.packets_lost), num(K.packets_lost, 0) > 0 ? 'warn' : ''],
     ['Program', hostTitle() + (tcp ? ', ' + K.listen : ' (SoapySDR)'), ''],
   ];
@@ -464,7 +575,7 @@ function chk(key, label) { return '<label class="check ctl">' + label + '<input 
 function rxSettings() {
   const tcp = has('listen');
   let h = '<div class="card"><span class="cap">Clock</span>'
-    + '<div class="row ctl"><label for="clk" style="font-size:12px;flex-grow:1">ADC clock</label><input id="clk" type="text" value="' + esc(num(K.adc_clock, 0).toFixed(1)) + '" style="width:80px" data-enter="clockSet" ' + (tcp ? 'disabled title="rsr200_tcp sets the clock from the client\'s sample rate"' : '') + '><span class="dim" style="font-size:12px">MHz</span><button class="small" data-act="clockSet" ' + (tcp ? 'disabled' : '') + '>Set</button></div>'
+    + '<div class="row ctl"><label for="clk" style="font-size:12px;flex-grow:1">ADC clock</label><input id="clk" type="text" value="' + esc(num(K.adc_clock, 0).toFixed(1)) + '" style="width:80px" data-enter="clockSet" ' + (tcp ? 'disabled title="rsr200_server sets the clock from the client\'s sample rate"' : '') + '><span class="dim" style="font-size:12px">MHz</span><button class="small" data-act="clockSet" ' + (tcp ? 'disabled' : '') + '>Set</button></div>'
     + (tcp ? '' : chk('auto_clock', 'Exact sample rates (moves the clock)'))
     + chk('gps_control', 'Correct the clock from GPS') + '</div>'
     + '<div class="card"><span class="cap">Auto attenuator and data</span>'
@@ -475,11 +586,53 @@ function rxSettings() {
     + (tcp ? '' : '<div class="row ctl"><label for="bits" style="font-size:12px;flex-grow:1">Sample width</label><select id="bits" data-change="bits">' + [['auto', 'Auto'], ['16', '16 bit'], ['24', '24 bit']].map(([v, l]) => '<option value="' + v + '"' + (K.bits === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>')
     + chk('iq_swap', 'Swap I and Q (mirrors the spectrum)') + '</div>';
   if (tcp) {
-    h += '<div class="card"><span class="cap">rsr200_tcp</span>' + chk('auto_input', 'Pick HF1 / VHF by the client\'s frequency (66 MHz)')
+    h += '<div class="card"><span class="cap">rsr200_server</span>' + chk('auto_input', 'Pick HF1 / VHF by the client\'s frequency (66 MHz)')
       + '<div class="row ctl"><label for="dgain" style="font-size:12px;flex-grow:1">Digital gain (8-bit output)</label><input id="dgain" type="text" value="' + esc(K.digital_gain || '') + '" style="width:80px" data-enter="dgainSet"><span class="dim" style="font-size:12px">dB</span><button class="small" data-act="dgainSet">Set</button><button class="small" data-act="set" data-k="digital_gain" data-v="auto">Auto</button></div></div>';
   }
-  h += '<div class="card"><span class="cap">Connection</span><div class="drow" style="border:0;padding:0"><span>Link</span><span>' + (K.link === 'lan' ? 'LAN ' + esc(K.address) : 'USB 3') + '</span></div>'
-    + '<span class="note">USB or LAN is chosen when ' + esc(hostTitle()) + ' opens the receiver (device arguments or rsr200.conf).</span></div>';
+  h += '<div class="card"><span class="cap">Warnings (this panel)</span>'
+    + '<div class="row"><label for="twarm" style="font-size:12px;flex-grow:1">Temperature amber from</label><input id="twarm" type="text" value="' + ui.tempWarm + '" style="width:56px" data-enter="tempSet"><span class="dim" style="font-size:12px">°C</span></div>'
+    + '<div class="row"><label for="thot" style="font-size:12px;flex-grow:1">Temperature red from</label><input id="thot" type="text" value="' + ui.tempHot + '" style="width:56px" data-enter="tempSet"><span class="dim" style="font-size:12px">°C</span><button class="small" data-act="tempSet">Set</button></div>'
+    + '<label class="check">Warn on ADC overload<input type="checkbox" data-pref="ovWarn" ' + (ui.ovWarn ? 'checked' : '') + '></label>'
+    + '<label class="check">Warn when the GPS correction is missing<input type="checkbox" data-pref="gpsWarn" ' + (ui.gpsWarn ? 'checked' : '') + '></label>'
+    + '<label class="check">Look for a new version on GitHub (once a day, never installs)<input type="checkbox" data-pref="updateCheck" ' + (ui.updateCheck ? 'checked' : '') + '></label></div>';
+  const connAt = h.length; // the connection card goes first
+  h += '<div class="card"><span class="cap">Connection</span><div class="drow" style="border:0;padding:0"><span>Now</span><span>' + (K.link === 'lan' ? 'LAN ' + esc(K.address) : 'USB 3') + '</span></div>';
+  if (has('lan')) {
+    const lan = K.link === 'lan', ip = lanIp || (K.lan && K.lan !== 'off' ? K.lan : '192.168.1.10');
+    h += '<div class="seg ctl" style="grid-template-columns:1fr 1fr"><button class="ctl' + (!lan ? ' on' : '') + '" data-act="linkSet" data-v="usb">USB</button><button class="ctl' + (lan ? ' on' : '') + '" data-act="linkSet" data-v="lan">LAN</button></div>'
+      + '<div class="row ctl"><label for="lanip" style="font-size:12px;flex-grow:1">RSR200 address</label><input id="lanip" type="text" value="' + esc(ip) + '" style="width:130px" data-enter="linkLan"><button class="small" data-act="linkLan">' + (lan ? 'Reconnect' : 'Use LAN') + '</button></div>'
+      + '<span class="note">Switches while ' + esc(hostTitle()) + ' runs (a few seconds without samples) and is saved for its next start. Only one program can use the RSR200 over LAN. LAN carries about 110 MB/s: up to 15.6 MSps with 24 bit, more with 16 bit.</span></div>';
+  } else {
+    h += '<span class="note">USB or LAN is chosen when ' + esc(hostTitle()) + ' opens the receiver: for LAN put <span class="mono">lan=192.168.1.10</span> in its section of rsr200.conf.</span></div>';
+  }
+  return h.slice(connAt) + h.slice(0, connAt);
+}
+
+const fmtDur = (sec) => { const t = Math.round(num(sec, 0)), hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = t % 60; return (hh ? hh + ':' + String(mm).padStart(2, '0') : String(mm)) + ':' + String(ss).padStart(2, '0'); };
+const fmtBytes = (b) => { const n = num(b, 0); return n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'; };
+function recChip() {
+  if (!has('record')) return '';
+  if (K.record === 'true') return '<button class="chip rec on" data-act="tabRec" title="Recording: ' + esc((K.record_file || '').replace('|', ', ')) + '">● REC ' + fmtDur(K.record_seconds) + '</button>';
+  if (K.record_start) return '<button class="chip rec" data-act="tabRec" title="Scheduled recording">REC at ' + esc(K.record_start) + '</button>';
+  return '';
+}
+function rxRecord() {
+  const on = K.record === 'true', dual = K.dsp_mode === 'dual';
+  let h = '<div class="card"><div class="between"><span class="cap">IQ recording</span>' + (on ? '<span class="chip rec on">● REC</span>' : '') + '</div>'
+    + '<div class="grid2"><button class="btn big ' + (on ? '' : 'primary ') + 'ctl" data-act="set" data-k="record" data-v="' + (on ? 'false' : 'true') + '">' + (on ? 'Stop recording' : 'Start recording') + '</button>'
+    + '<div class="col" style="gap:2px;justify-content:center"><span class="mono" style="font-size:16px">' + fmtDur(K.record_seconds) + '</span><span class="dim" style="font-size:12px">' + fmtBytes(K.record_bytes) + '</span></div></div>';
+  if (K.record_file) h += K.record_file.split('|').map((f) => '<div class="drow" style="border:0;padding:0"><span>File</span><span class="mono" style="font-size:11px;word-break:break-all">' + esc(f) + '</span></div>').join('');
+  if (K.record_error) h += '<span class="note bad">' + esc(K.record_error) + '</span>';
+  h += '<span class="note">WAV, 16-bit I/Q at the receiver rate (' + msps(K.rate_actual || K.sample_rate) + ', about ' + (num(K.rate_actual || K.sample_rate, 0) * 4 * (K.record_channels === 'both' && dual ? 2 : 1) * 3600 / 1e9).toFixed(0) + ' GB an hour). Names like HDSDR\'s (RSR200_&lt;date&gt;_&lt;time&gt;Z_&lt;kHz&gt;kHz_RF.wav), so HDSDR, SDR# and others show the frequency.</span></div>';
+  h += '<div class="card"><span class="cap">What to record</span><div class="seg" style="grid-template-columns:repeat(3,1fr)">'
+    + [['1', 'CH1'], ['2', 'CH2'], ['both', 'Both']].map(([v, l]) => '<button class="ctl' + ((K.record_channels || '1') === v ? ' on' : '') + '" data-act="set" data-k="record_channels" data-v="' + v + '"' + (v !== '1' && !dual ? ' title="CH2 needs Two receivers (HF1+2 tab)"' : '') + '>' + l + '</button>').join('') + '</div>'
+    + (dual ? '' : '<span class="note">CH2 and Both record channel 2 only with Two receivers (HF1+2 tab); otherwise the delivered channel is recorded.</span>')
+    + '<div class="row ctl"><label for="rdir" style="font-size:12px;flex-shrink:0">Folder</label><input id="rdir" type="text" value="' + esc(K.record_dir || '') + '" style="flex-grow:1" data-enter="recDir"' + (on ? ' disabled' : '') + '><button class="small" data-act="recDir"' + (on ? ' disabled' : '') + '>Set</button></div></div>';
+  h += '<div class="card"><span class="cap">Schedule</span>'
+    + '<div class="row ctl"><label for="rstart" style="font-size:12px;flex-grow:1">Start at (local time)</label><input id="rstart" type="text" placeholder="HH:MM or YYYY-MM-DD HH:MM" value="' + esc(K.record_start || '') + '" style="width:150px" data-enter="recPlan"></div>'
+    + '<div class="row ctl"><label for="rmin" style="font-size:12px;flex-grow:1">Length</label><input id="rmin" type="text" value="' + esc(K.record_minutes || '0') + '" style="width:60px" data-enter="recPlan"><span class="dim" style="font-size:12px">min (0 = until stopped)</span></div>'
+    + '<div class="row"><button class="small ctl" data-act="recPlan">Set</button><button class="small ctl" data-act="recClear"' + (K.record_start ? '' : ' disabled') + '>Clear schedule</button></div>'
+    + '<span class="note">' + (K.record_start ? 'Starts at ' + esc(K.record_start) + (num(K.record_minutes, 0) > 0 ? ' for ' + num(K.record_minutes, 0) + ' min' : '') + '. rsr200_server must keep running; it starts the receiver itself if no program is connected.' : 'Length also ends a recording started by hand.') + '</span></div>';
   return h;
 }
 
@@ -487,7 +640,11 @@ function rxProfiles() {
   if (!has('profiles')) return '<div class="card"><span class="cap">Profiles</span><span class="note">' + esc(hostTitle()) + ' runs without a settings file (config=none), so there are no profiles.</span></div>';
   const names = K.profiles ? K.profiles.split('|') : [];
   const cur = (K.profile || '').toLowerCase(), start = (K.profile_startup || '').toLowerCase();
+  const bands = {};
+  (K.profile_bands ? K.profile_bands.split('|') : []).forEach((x) => { const e = x.lastIndexOf('='); if (e > 0) bands[x.slice(0, e).toLowerCase()] = x.slice(e + 1); });
   let h = '<div class="card"><span class="cap">Profiles (saved in rsr200.conf)</span>';
+  if (has('band_auto')) h += '<label class="check ctl">Band profiles load by themselves when ' + esc(hostTitle()) + ' tunes into their band<input type="checkbox" data-check="band_auto" ' + (K.band_auto !== 'false' ? 'checked' : '') + '></label>'
+    + (K.band_auto === 'false' && /=/.test(K.profile_bands || '') ? '<span class="note bad">Off for ' + esc(hostTitle()) + ': the bands below are ignored until you tick this.</span>' : '');
   if (!names.length) h += '<span class="note">No profiles yet. Set the receiver up, give it a name below and save it.</span>';
   names.forEach((n, i) => {
     h += '<div class="prow">';
@@ -501,9 +658,18 @@ function rxProfiles() {
         + '<button class="tiny ctl' + (confirmDel === n ? ' danger' : '') + '" aria-label="Delete ' + esc(n) + '" data-act="delProfile" data-i="' + i + '" style="' + (confirmDel === n ? 'color:#ff8a7a;border-color:#5c2a24' : '') + '">' + (confirmDel === n ? 'Delete?' : I.del) + '</button>';
     }
     h += '</div>';
+    if (has('profile_bands')) {
+      const b = bands[n.toLowerCase()] || '', active = (K.band_profile || '').toLowerCase() === n.toLowerCase();
+      if (bandEdit === n) {
+        h += '<div class="prow band"><span class="lbl">Band</span><input type="text" id="bandin" aria-label="Band of ' + esc(n) + ' in MHz" placeholder="e.g. 3.5-3.8" value="' + esc(bandText) + '" data-enter="bandOk" data-i="' + i + '"><span class="dim" style="font-size:12px">MHz</span><button class="tiny ctl" data-act="bandOk" data-i="' + i + '">OK</button><button class="tiny" data-act="bandCancel">✕</button></div>';
+      } else {
+        h += '<div class="prow band"><button class="bandbtn ctl' + (b ? ' set' : '') + (active ? ' on' : '') + '" data-act="bandEdit" data-i="' + i + '" title="' + (b ? 'Loads by itself between ' + esc(b) + ' MHz. Click to change; empty = no band.' : 'Give this profile a frequency range: it loads by itself when the program tunes into it') + '">'
+          + (b ? 'Band ' + esc(b.replace('-', '–')) + ' MHz' + (active ? ' · tuned in' : '') : '+ Band') + '</button></div>';
+      }
+    }
   });
   h += '<div class="row"><input type="text" id="newp" aria-label="Name for a new profile" placeholder="New profile name" value="' + esc(newName) + '" style="flex-grow:1" data-enter="saveNew" class="ctl"><button class="btn ctl" data-act="saveNew">Save current</button></div>'
-    + '<span class="note">A profile keeps antenna, supply, direction, ATT, combining and diversity settings (not the ADC clock, which follows the sample rate). ★ Start marks the profile ' + esc(hostTitle()) + ' loads when it opens the receiver.</span></div>';
+    + '<span class="note">A profile keeps antenna, supply, direction, ATT, combining and diversity settings (not the ADC clock, which follows the sample rate). ★ Start marks the profile ' + esc(hostTitle()) + ' loads when it opens the receiver. A band (e.g. 3.5-3.8 MHz) loads the profile by itself when the program tunes into it, while the panel is in control.</span></div>';
   return h;
 }
 
@@ -536,9 +702,10 @@ function rxDiag() {
 }
 
 function receiverTab() {
-  const subs = [['status', 'Status'], ['settings', 'Settings'], ['profiles', 'Profiles'], ['diag', 'Diagnostics']];
-  const body = { status: rxStatus, settings: rxSettings, profiles: rxProfiles, diag: rxDiag }[ui.sub]();
-  return '<div class="subtabs wide" role="tablist">' + subs.map(([v, l]) => '<button role="tab" class="' + (ui.sub === v ? 'on' : '') + '" aria-selected="' + (ui.sub === v) + '" data-act="sub" data-v="' + v + '">' + l + '</button>').join('') + '</div>'
+  const subs = [['status', 'Status'], ['settings', 'Settings'], ['profiles', 'Profiles']].concat(has('record') ? [['rec', 'Record']] : [], [['diag', 'Diagnostics']]);
+  if (!subs.some(([v]) => v === ui.sub)) ui.sub = 'status';
+  const body = { status: rxStatus, settings: rxSettings, profiles: rxProfiles, rec: rxRecord, diag: rxDiag }[ui.sub]();
+  return '<div class="subtabs wide" role="tablist" style="grid-template-columns:repeat(' + subs.length + ',minmax(0,1fr))">' + subs.map(([v, l]) => '<button role="tab" class="' + (ui.sub === v ? 'on' : '') + '" aria-selected="' + (ui.sub === v) + '" data-act="sub" data-v="' + v + '">' + l + '</button>').join('') + '</div>'
     + '<div class="scroll wide" id="scroll">' + body + '</div>';
 }
 
@@ -551,15 +718,15 @@ function tabBody() {
 
 function headButtons(stripMode) {
   return '<button class="icon" data-act="view" aria-label="' + (stripMode ? 'Switch to window layout' : 'Switch to strip layout') + '" title="' + (stripMode ? 'Window layout' : 'Strip layout') + '">' + (stripMode ? I.window : I.strip) + '</button>'
-    + '<button class="icon' + (pinned() ? ' on' : '') + '" data-act="pin" aria-pressed="' + pinned() + '" aria-label="Stay on top" title="' + (NATIVE || pipSupported() ? 'Stay on top of other windows' : 'Stay on top needs the RSR200 panel app, or Chrome or Edge 116+') + '">' + I.pin + '</button>';
+    + '<button class="icon' + (pinned() ? ' on' : '') + '" data-act="pin" aria-pressed="' + pinned() + '" aria-label="Stay on top" title="' + (NATIVE || pipSupported() ? 'Stay on top of other windows' : 'Stay on top needs the RSR200 Control app, or Chrome or Edge 116+') + '">' + I.pin + '</button>';
 }
 
 function windowView() {
-  let h = '<div class="app window ' + conn + '"><div class="head"><span class="dot ' + conn + '"></span><div class="title"><b>RSR200</b><span class="sub">' + esc(linkLabel()) + '</span></div>'
-    + headButtons(false)
+  let h = '<div class="app window ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span><div class="title"><b>RSR200</b><span class="sub">' + esc(linkLabel()) + '</span></div>'
+    + recChip() + headButtons(false)
     + '<button class="icon" data-act="expand" aria-label="' + (ui.expanded ? 'Collapse to one line' : 'Expand') + '">' + (ui.expanded ? I.up : I.down) + '</button></div>';
-  if (!ui.expanded) return h + '<div class="summary">' + esc(summary()) + '</div></div>';
-  h += '<div class="banner ' + conn + '"><b>' + esc(statusTitle()) + '</b><span>' + esc(statusText()) + '</span></div>'
+  if (!ui.expanded) return h + '<div class="summary">' + esc(summary()) + '</div>' + alertsHtml() + '</div>';
+  h += '<div class="banner ' + conn + '"><b>' + esc(statusTitle()) + '</b><span>' + esc(statusText()) + '</span></div>' + alertsHtml()
     + '<fieldset class="body" ' + (locked() ? 'disabled' : '') + '>' + tabsRow() + tabBody() + '</fieldset>'
     + profileBar('pbar') + '</div>';
   return h;
@@ -578,8 +745,13 @@ function compactRow() {
     if (rxTab() !== t && conn !== 'offline') h += '<button class="btn primary ctl" data-act="use" data-v="' + t + '">Switch to ' + TABNAME[t] + '</button>';
   } else if (t === 'both') {
     const mode = K.dsp_mode || 'parallel';
-    h += '<div class="row" style="gap:2px">' + Object.keys(COMBOS).map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" data-act="combo" data-v="' + m + '" title="' + COMBOS[m][2] + '">' + COMBOS[m][1] + '</button>').join('') + '</div>';
-    if (mode === 'diversity') {
+    h += '<div class="row" style="gap:2px">' + comboKeys().map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" data-act="combo" data-v="' + m + '" title="' + COMBOS[m][2] + '">' + COMBOS[m][1] + '</button>').join('') + '</div>';
+    if (mode === 'dual') {
+      for (const c of ['1', '2']) {
+        const g = num(K['gain' + c], 0);
+        h += '<div class="row"><span class="lbl">CH' + c + ' ' + mhz(c === '1' ? K.frequency : K.frequency2, 3) + '</span><button class="step ctl" data-act="set" data-k="gain' + c + '" data-v="' + Math.max(-28, g - 1) + '" aria-label="CH' + c + ' attenuator minus 1 dB">−</button><span class="mono" style="width:52px;text-align:center">' + signed(g) + ' dB</span><button class="step ctl" data-act="set" data-k="gain' + c + '" data-v="' + Math.min(7, g + 1) + '" aria-label="CH' + c + ' attenuator plus 1 dB">+</button></div>';
+      }
+    } else if (mode === 'diversity') {
       const lv = K.level === '' || K.level === undefined ? null : num(K.level, 0);
       h += '<div class="row"><span class="lbl">Phase</span><button class="step ctl" data-act="phase" data-v="-1">−</button><span class="mono" style="width:60px;text-align:center">' + num(K.div_phase, 0).toFixed(1) + '°</span><button class="step ctl" data-act="phase" data-v="1">+</button></div>'
         + '<div class="row"><span class="lbl">HF2</span><button class="step ctl" data-act="bal" data-v="-0.5">−</button><span class="mono" style="width:64px;text-align:center">' + fmtBal(bal()) + ' dB</span><button class="step ctl" data-act="bal" data-v="0.5">+</button></div>'
@@ -594,8 +766,11 @@ function compactRow() {
 
 function stripView() {
   const ov = (n) => '<span class="chip' + (K['overload' + n] === 'true' ? ' on' : '') + '" title="ADC overload channel ' + n + '">OV' + n + '</span>';
-  let h = '<div class="app strip ' + conn + '"><div class="head"><span class="dot ' + conn + '"></span><b>RSR200</b><span class="sub" style="max-width:260px">' + esc(linkLabel()) + '</span>'
-    + '<span class="strip-head">' + esc(ui.level === 0 ? summary() : statusTitle()) + '</span>' + ov(1) + ov(2)
+  const al = alerts(), worst = al.find((x) => x.lvl === 'hot') || al.find((x) => x.lvl === 'warm') || al[0];
+  let h = '<div class="app strip ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span><b>RSR200</b><span class="sub" style="max-width:260px">' + esc(linkLabel()) + '</span>'
+    + '<span class="strip-head">' + esc(ui.level === 0 ? summary() : statusTitle()) + '</span>'
+    + (worst ? '<button class="chip alert-chip ' + worst.lvl + '" data-act="' + (worst.link ? 'openUrl' : 'none') + '" data-v="' + esc(worst.link || '') + '" title="' + esc(al.map((x) => x.title + ': ' + x.text).join('\n')) + '">' + esc(worst.title) + (al.length > 1 ? ' +' + (al.length - 1) : '') + '</button>' : '')
+    + recChip() + ov(1) + ov(2)
     + profileBar('row')
     + '<div class="lvls" role="group" aria-label="Strip size">' + [[0, 'One line', 'M5 12h14'], [1, 'Compact', 'M5 9h14M5 15h14'], [2, 'Full', 'M5 6h14M5 12h14M5 18h14']].map(([n, a, d]) => '<button class="' + (ui.level === n ? 'on' : '') + '" data-act="level" data-v="' + n + '" aria-label="' + a + '" aria-pressed="' + (ui.level === n) + '" title="' + a + '">' + icon('<path d="' + d + '"/>') + '</button>').join('') + '</div>'
     + headButtons(true) + '</div>';
@@ -613,6 +788,9 @@ function render() {
   const d = doc(), root = d.getElementById('root');
   if (!root) return;
   if (pad && pad.dragging) return; // keep the pad under the pointer; render after the drag
+  // Never replace the page between press and release: the click would land on
+  // a button that is gone, and the first click would seem to do nothing.
+  if (pressing) { renderAfterPress = true; return; }
   const a = d.activeElement;
   const focusId = a && a.id && (a.tagName === 'INPUT' || a.tagName === 'SELECT') ? a.id : null;
   if (focusId && a.tagName === 'INPUT' && a.type === 'text') return; // do not overwrite what is being typed
@@ -640,6 +818,7 @@ function useTab(t) {
 function setCombo(m) {
   if (m === 'separate') set({ antenna: 'HF2' });
   else if (m === 'diversity') set({ input2: 'hf2', dsp_mode: 'diversity' });
+  else if (m === 'dual') set({ input2: 'hf2', dsp_mode: 'dual' });
   else set({ input2: 'ch1', dsp_mode: m });
 }
 function profileName(i) { return (K.profiles || '').split('|')[i]; }
@@ -658,12 +837,13 @@ function sendMix(ph, b) { set({ div_phase: clampPhase(ph).toFixed(2), div_magnit
 function onClick(e) {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
+  if (el.tagName === 'A') e.preventDefault();
   doAct(el.dataset.act, el.dataset.v, Number(el.dataset.i), el);
 }
 function doAct(act, v, i, el) {
   const d = doc();
   const a = d.activeElement;
-  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet)$/.test(act)) a.blur();
+  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet|tempSet|bandOk|recDir|recPlan|linkLan)$/.test(act)) a.blur();
   switch (act) {
     case 'tab':
       ui.tab = v;
@@ -673,6 +853,25 @@ function doAct(act, v, i, el) {
     case 'sub': ui.sub = v; editing = null; confirmDel = null; break;
     case 'set': set({ [el.dataset.k]: v }); break;
     case 'combo': setCombo(v); break;
+    case 'tabRec': ui.tab = 'rx'; ui.sub = 'rec'; if (ui.view === 'strip' && ui.level < 2) ui.level = 2; break;
+    case 'recDir': { const f = d.getElementById('rdir'); set({ record_dir: f ? f.value.trim() : '' }); break; }
+    case 'recPlan': {
+      const a = d.getElementById('rstart'), m = d.getElementById('rmin');
+      set({ record_minutes: String(m ? m.value : '0').trim().replace(',', '.') || '0' }, (ok) => { if (ok) set({ record_start: a ? a.value.trim() : '' }); });
+      break;
+    }
+    case 'recClear': set({ record_start: '' }); break;
+    case 'linkSet':
+    case 'linkLan': {
+      const f = d.getElementById('lanip'), ip = (f ? f.value : lanIp || '').trim();
+      if (f) lanIp = ip;
+      const toLan = act === 'linkLan' || v === 'lan';
+      if (toLan && !/^[A-Za-z0-9.\-]+(:\d+)?$/.test(ip)) { toast('Address like 192.168.1.10'); break; }
+      if (!toLan && K.link !== 'lan') break;
+      toast(toLan ? 'Connecting to ' + ip + ' …' : 'Back to USB …', true);
+      set({ lan: toLan ? ip : 'off' }, (ok, text) => { toast(ok ? (toLan ? 'On LAN ' + ip : 'On USB') : String(text || 'did not switch').replace(/^error /, ''), ok); });
+      break;
+    }
     case 'goal': ui.goal = v; break;
     case 'phase': sendMix(num(K.div_phase, 0) + Number(v), bal()); break;
     case 'bal': sendMix(num(K.div_phase, 0), Math.max(-20, Math.min(18, bal() + Number(v)))); break;
@@ -690,6 +889,21 @@ function doAct(act, v, i, el) {
     case 'startProfile': { const n = profileName(i); set({ profile_startup: (K.profile_startup || '').toLowerCase() === n.toLowerCase() ? '' : n }); break; }
     case 'rename': editing = profileName(i); renameText = editing; setTimeout(() => { const f = doc().getElementById('ren'); if (f) { f.focus(); f.select(); } }, 60); break;
     case 'renameCancel': editing = null; break;
+    case 'bandEdit': {
+      const n = profileName(i), bands = (K.profile_bands || '').split('|');
+      const cur = bands.find((x) => x.toLowerCase().startsWith(n.toLowerCase() + '='));
+      bandEdit = n; bandText = cur ? cur.slice(n.length + 1) : '';
+      setTimeout(() => { const f = doc().getElementById('bandin'); if (f) { f.focus(); f.select(); } }, 60);
+      break;
+    }
+    case 'bandCancel': bandEdit = null; break;
+    case 'bandOk': {
+      const f = d.getElementById('bandin'), t = (f ? f.value : bandText).trim(), n = bandEdit;
+      if (t && !/^\d+([.,]\d+)?\s*-\s*\d+([.,]\d+)?\s*(mhz|khz)?$/i.test(t)) { toast('Band: from-to in MHz, e.g. 3.5-3.8'); break; }
+      if (f) f.blur();
+      bandEdit = null; set({ profile_band: n + '|' + t });
+      break;
+    }
     case 'renameOk': {
       const f = d.getElementById('ren'), n = (f ? f.value : renameText).trim(), old = editing;
       const err = checkName(n); if (err) { toast(err); break; }
@@ -721,6 +935,13 @@ function doAct(act, v, i, el) {
       if (f) f.blur(); set({ auto_att_hold: String(x) });
       break;
     }
+    case 'openUrl': openUrl(v); break;
+    case 'tempSet': {
+      const w = Number(String(d.getElementById('twarm').value).replace(',', '.')), x = Number(String(d.getElementById('thot').value).replace(',', '.'));
+      if (!(w >= 20 && x > w && x <= 125)) { toast('Amber below red, 20 to 125 °C'); break; }
+      ui.tempWarm = w; ui.tempHot = x; savePrefs(); toast('Warnings set', true);
+      break;
+    }
     case 'dgainSet': {
       const f = d.getElementById('dgain'), t = String(f && f.value).trim().replace(',', '.');
       if (t !== 'auto' && !isFinite(Number(t))) { toast('Digital gain: dB or auto'); break; }
@@ -733,23 +954,26 @@ function doAct(act, v, i, el) {
 
 function onChange(e) {
   const el = e.target;
+  if (el.dataset.pref) { ui[el.dataset.pref] = el.checked; savePrefs(); if (el.dataset.pref === 'updateCheck') checkUpdate(); render(); return; }
   if (el.dataset.check) { set({ [el.dataset.check]: el.checked ? 'true' : 'false' }); return; }
   if (el.dataset.change === 'profile') { if (el.value) loadProfile(el.value); return; }
   if (el.dataset.change) { set({ [el.dataset.change]: el.value }); return; }
   if (el.dataset.range) { delete el.dataset.busy; set({ [el.dataset.range]: el.value }); }
   if (el.id === 'newp') newName = el.value;
   if (el.id === 'ren') renameText = el.value;
+  if (el.id === 'bandin') bandText = el.value;
 }
 function onInput(e) {
   const el = e.target;
   if (el.dataset.range) { el.dataset.busy = '1'; const l = doc().getElementById(el.dataset.label); if (l) l.textContent = signed(el.value) + ' dB'; }
   if (el.id === 'newp') newName = el.value;
   if (el.id === 'ren') renameText = el.value;
+  if (el.id === 'bandin') bandText = el.value;
 }
 function onKey(e) {
   const el = e.target;
   if (e.key === 'Enter' && el.dataset && el.dataset.enter) { e.preventDefault(); doAct(el.dataset.enter, '', Number(el.dataset.i), el); }
-  if (e.key === 'Escape' && editing) { editing = null; render(); }
+  if (e.key === 'Escape' && (editing || bandEdit)) { editing = null; bandEdit = null; render(); }
 }
 
 // Diversity pad: angle = phase of HF2, distance = HF2 level against HF1 (-20 .. +18 dB).
@@ -770,7 +994,18 @@ function padFromEvent(e) {
   if (now - padSendAt > 120) { padSendAt = now; sendMix(pad.phase, pad.bal); }
   else padSendTimer = setTimeout(() => { padSendAt = Date.now(); if (pad) sendMix(pad.phase, pad.bal); }, 130);
 }
+let pressing = false, renderAfterPress = false, pressTimer = 0;
+function pressEnd() {
+  if (!pressing) return;
+  pressing = false;
+  // after the click that follows this release
+  if (renderAfterPress) { renderAfterPress = false; setTimeout(scheduleRender, 0); }
+}
 function onPointerDown(e) {
+  if (e.button === 0 && !(e.target.closest && e.target.closest('input[type=range],select'))) {
+    pressing = true;
+    clearTimeout(pressTimer); pressTimer = setTimeout(pressEnd, 1500); // released outside the window
+  }
   const el = e.target.closest('[data-pad]');
   if (!el || locked()) return;
   pad = { dragging: true, rect: el.getBoundingClientRect(), phase: 0, bal: 0 };
@@ -780,6 +1015,7 @@ function onPointerDown(e) {
 }
 function onPointerMove(e) { if (pad && pad.dragging) padFromEvent(e); }
 function onPointerUp() {
+  pressEnd();
   if (!pad) return;
   const p = pad; clearTimeout(padSendTimer); sendMix(p.phase, p.bal);
   setTimeout(() => { if (pad === p) { pad = null; render(); } }, 400);
@@ -827,7 +1063,7 @@ async function findNull() {
 }
 
 // ---------------------------------------------------------------- native window
-// In the RSR200 panel app (tools/rsr200_panel) the page can size its window and
+// In the RSR200 Control app (tools/rsr200_control) the page can size its window and
 // keep it on top; in an Edge/Chrome app window or the pin window it resizes
 // itself. Either way the window follows the content, like a native panel.
 const NATIVE = typeof window.rsr200NativeResize === 'function';
@@ -873,7 +1109,7 @@ async function togglePip() {
   if (NATIVE) { ui.onTop = !ui.onTop; window.rsr200NativeOnTop(ui.onTop); return; }
   if (pipWin) { pipWin.close(); return; }
   if (!pipSupported()) {
-    toast('Stay on top needs Chrome or Edge 116 or newer (or start the panel with the launcher, rsr200-panel).');
+    toast('Stay on top needs Chrome or Edge 116 or newer (or start the panel with the launcher, rsr200-control).');
     return;
   }
   try {
@@ -918,6 +1154,10 @@ window.addEventListener('resize', () => {
 if (new URLSearchParams(location.search).get('view') === 'strip') ui.view = 'strip';
 render();
 connect();
+setTimeout(checkUpdate, 5000);
+// ?test: a handle for the page tests (state and warnings), nothing else.
+if (new URLSearchParams(location.search).has('test'))
+  window.rsr200Test = { K, ui, render, setUpdate: (u) => { update = u; }, setGpsBadSince: (t) => { gpsBadSince = t; } };
 })();
 </script>
 </body>
