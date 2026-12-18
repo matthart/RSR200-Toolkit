@@ -2,13 +2,17 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SoapyRSR200.hpp"
+#include "ControlServer.hpp"
 #include "Version.hpp"
 
 #include <SoapySDR/Errors.hpp>
 #include <SoapySDR/Formats.hpp>
 #include <SoapySDR/Logger.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 
 using namespace rsr200;
@@ -21,12 +25,104 @@ static void soapyLog(LogLevel level, const std::string &msg)
     SoapySDR::log(l, msg);
 }
 
-SoapyRSR200::SoapyRSR200(std::unique_ptr<Transport> transport, const SoapySDR::Kwargs &args)
-    : _rx(std::move(transport), Args(args.begin(), args.end()), soapyLog)
+static std::string argOf(const SoapySDR::Kwargs &args, const char *key)
 {
+    auto it = args.find(key);
+    return it == args.end() ? std::string() : it->second;
 }
 
-SoapyRSR200::~SoapyRSR200() = default;
+// "external" or "host" from the setting / argument "control"; other words for them too.
+static bool parseControl(const std::string &v, bool &external)
+{
+    std::string l = v;
+    std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    if (l == "external" || l == "panel" || l == "external panel") external = true;
+    else if (l == "host" || l == "program" || l == "this program" || l == "onair") external = false;
+    else return false;
+    return true;
+}
+
+SoapyRSR200::SoapyRSR200(std::unique_ptr<Transport> transport, const SoapySDR::Kwargs &args, const ConfigFile *cfg)
+    : _rx(std::move(transport), Args(args.begin(), args.end()),
+          [this](LogLevel level, const std::string &msg) { receiverLog(level, msg); })
+{
+    bool external = false;
+    const std::string c = argOf(args, "control");
+    if (!c.empty() && !parseControl(c, external))
+        SoapySDR::logf(SOAPY_SDR_WARNING, "RSR200: control=%s unknown (host or external)", c.c_str());
+    _external = external;
+    startControl(args, cfg);
+}
+
+SoapyRSR200::~SoapyRSR200()
+{
+    _logTarget = nullptr;
+    _control.reset(); // no more calls into the receiver from the panel
+}
+
+void SoapyRSR200::receiverLog(LogLevel level, const std::string &msg)
+{
+    soapyLog(level, msg);
+    if (level == LOG_DEBUG) return;
+    if (ControlServer *c = _logTarget.load())
+        c->log((level == LOG_ERROR ? "ERROR: " : level == LOG_WARNING ? "WARNING: " : "") + msg);
+}
+
+// The control port (docs/control-protocol.md) for the external panel:
+// control_port=<port> (default 55590, off = none), control_address=<address>
+// (default 127.0.0.1), panel_dir=<folder> with the panel's web files.
+void SoapyRSR200::startControl(const SoapySDR::Kwargs &args, const ConfigFile *cfg)
+{
+    const std::string cport = argOf(args, "control_port");
+    if (cport == "off" || cport == "0" || cport == "false" || cport == "none") return;
+    const int port = cport.empty() ? CONTROL_DEFAULT_PORT : std::atoi(cport.c_str());
+    std::string address = argOf(args, "control_address");
+    if (address.empty()) address = "127.0.0.1";
+
+    ControlServer::Host h;
+    h.name = programName();
+    if (h.name.empty()) h.name = "soapysdr";
+    if (cfg) {
+        h.configPath = cfg->path;
+        h.section = cfg->section;
+        h.loadedProfile = cfg->loadedProfile;
+    }
+    h.profileKeys = receiverProfileKeys();
+    h.state = [this]() {
+        Args s = receiverControlState(_rx);
+        s["control"] = _external ? "external" : "host";
+        return s;
+    };
+    // The server only calls this while control=external.
+    h.set = [this](const std::string &key, const std::string &value) { return receiverControlSet(_rx, key, value); };
+
+    _control.reset(new ControlServer(std::move(h), soapyLog));
+    _control->setWebRoot(argOf(args, "panel_dir"));
+    std::string err;
+    if (!_control->start(address, port, err)) {
+        // A second receiver, or a second program with the driver: the first one has the port.
+        SoapySDR::logf(SOAPY_SDR_WARNING, "RSR200: control port %s:%d: %s; no control panel for this receiver",
+                       address.c_str(), port, err.c_str());
+        _control.reset();
+        return;
+    }
+    _logTarget = _control.get();
+    SoapySDR::logf(SOAPY_SDR_INFO, "RSR200: control panel at http://%s:%d/ (control=%s)",
+                   address == "0.0.0.0" ? "127.0.0.1" : address.c_str(), _control->port(), _external ? "external" : "host");
+}
+
+int SoapyRSR200::controlPort() const { return _control ? _control->port() : 0; }
+
+bool SoapyRSR200::panelOwns(const std::string &key) const
+{
+    if (!_external) return false;
+    // What the panel sets; the ADC clock, sample width and exact rates follow the program's sample rate.
+    static const char *const extra[] = {"antenna", "antenna_power", "div_input2", "gain"};
+    for (const char *k : extra)
+        if (key == k) return true;
+    const auto &keys = receiverProfileKeys();
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
 
 SoapySDR::Kwargs SoapyRSR200::getHardwareInfo() const
 {
@@ -100,16 +196,30 @@ int SoapyRSR200::readStream(SoapySDR::Stream *, void *const *buffs, const size_t
 // Antenna, gain, frequency
 
 std::vector<std::string> SoapyRSR200::listAntennas(const int, const size_t) const { return Receiver::antennas(); }
-void SoapyRSR200::setAntenna(const int, const size_t, const std::string &name) { _rx.setAntenna(name); }
+void SoapyRSR200::setAntenna(const int, const size_t, const std::string &name)
+{
+    if (panelOwns("antenna")) {
+        SoapySDR::logf(SOAPY_SDR_DEBUG, "RSR200: antenna %s ignored, the external panel is in control", name.c_str());
+        return;
+    }
+    _rx.setAntenna(name);
+}
 std::string SoapyRSR200::getAntenna(const int, const size_t) const { return _rx.antenna(); }
 
 std::vector<std::string> SoapyRSR200::listGains(const int, const size_t) const { return {"ATT"}; }
-void SoapyRSR200::setGain(const int, const size_t, const double value) { _rx.setGain(value); }
+void SoapyRSR200::setGain(const int, const size_t, const double value)
+{
+    if (panelOwns("gain")) {
+        SoapySDR::logf(SOAPY_SDR_DEBUG, "RSR200: gain %.1f ignored, the external panel is in control", value);
+        return;
+    }
+    _rx.setGain(value);
+}
 
-void SoapyRSR200::setGain(const int, const size_t, const std::string &name, const double value)
+void SoapyRSR200::setGain(const int direction, const size_t channel, const std::string &name, const double value)
 {
     if (name != "ATT") throw std::runtime_error("RSR200: gain element " + name + " unknown (ATT)");
-    _rx.setGain(value);
+    setGain(direction, channel, value);
 }
 
 double SoapyRSR200::getGain(const int, const size_t, const std::string &) const { return _rx.gain(); }
@@ -198,6 +308,16 @@ SoapySDR::ArgInfoList SoapyRSR200::getSettingInfo() const
     // groups, so the names start with "CH1" / "CH2".
     SoapySDR::ArgInfoList l;
     SoapySDR::ArgInfo a;
+
+    // First, so that a program that writes its settings in this order hands over
+    // before it writes antenna and direction.
+    a.key = "control"; a.name = "Control"; a.type = SoapySDR::ArgInfo::STRING; a.value = "host";
+    a.description = "Who sets antenna, direction, ATT and diversity: this program, or the external RSR200 control panel "
+                    "(http://127.0.0.1:55590/). With External panel this program's values for them are ignored.";
+    a.options = {"host", "external"};
+    a.optionNames = {"This program", "External panel"};
+    l.push_back(a);
+
     auto antenna = [&](int u) {
         const std::string k = std::to_string(u);
         const std::string ch = "CH" + k;
@@ -305,5 +425,29 @@ SoapySDR::ArgInfoList SoapyRSR200::getSettingInfo() const
     return l;
 }
 
-void SoapyRSR200::writeSetting(const std::string &key, const std::string &value) { _rx.writeSetting(key, value); }
-std::string SoapyRSR200::readSetting(const std::string &key) const { return _rx.readSetting(key); }
+void SoapyRSR200::writeSetting(const std::string &key, const std::string &value)
+{
+    if (key == "control") {
+        bool external = false;
+        if (!parseControl(value, external)) throw std::runtime_error("RSR200: control " + value + " unknown (host or external)");
+        if (external != _external.exchange(external)) {
+            SoapySDR::logf(SOAPY_SDR_INFO, "RSR200: %s in control", external ? "external panel" : "this program");
+            if (ControlServer *c = _logTarget.load()) {
+                c->log(external ? "external panel in control" : "this program in control, the panel only shows the values");
+                c->changed();
+            }
+        }
+        return;
+    }
+    if (panelOwns(key)) {
+        SoapySDR::logf(SOAPY_SDR_DEBUG, "RSR200: %s=%s ignored, the external panel is in control", key.c_str(), value.c_str());
+        return;
+    }
+    _rx.writeSetting(key, value);
+}
+
+std::string SoapyRSR200::readSetting(const std::string &key) const
+{
+    if (key == "control") return _external ? "external" : "host";
+    return _rx.readSetting(key);
+}

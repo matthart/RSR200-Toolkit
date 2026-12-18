@@ -25,9 +25,11 @@ std::string argOf(const SoapySDR::Kwargs &args, const char *key)
 
 // The device arguments with the settings file added: a key given in the device
 // string wins over the file. Logs what the file added, once per call.
-SoapySDR::Kwargs withConfigFile(const SoapySDR::Kwargs &args, bool log)
+SoapySDR::Kwargs withConfigFile(const SoapySDR::Kwargs &args, bool log, rsr200::ConfigFile *cfgOut = nullptr)
 {
-    const rsr200::ConfigFile cfg = rsr200::loadConfig(rsr200::configPath(argOf(args, "config")), argOf(args, "section"));
+    rsr200::ConfigFile local;
+    rsr200::ConfigFile &cfg = cfgOut ? *cfgOut : local;
+    cfg = rsr200::loadConfig(rsr200::configPath(argOf(args, "config")), argOf(args, "section"));
     if (!cfg.found) {
         if (log && !cfg.path.empty()) SoapySDR::logf(SOAPY_SDR_DEBUG, "RSR200: no settings file %s", cfg.path.c_str());
         return args;
@@ -71,11 +73,12 @@ SoapySDR::KwargsList findRSR200(const SoapySDR::Kwargs &givenArgs)
 
 SoapySDR::Device *makeRSR200(const SoapySDR::Kwargs &givenArgs)
 {
-    const SoapySDR::Kwargs args = withConfigFile(givenArgs, true);
+    rsr200::ConfigFile cfg;
+    const SoapySDR::Kwargs args = withConfigFile(givenArgs, true, &cfg);
     const std::string serial = argOf(args, "serial");
     const std::string index = argOf(args, "usb_index");
     auto transport = rsr200::openUsb(serial, index.empty() ? 0 : std::stoi(index), argOf(args, "ftdi_dll"));
-    return new SoapyRSR200(std::move(transport), args);
+    return new SoapyRSR200(std::move(transport), args, &cfg);
 }
 
 SoapySDR::Registry registerRSR200("rsr200", &findRSR200, &makeRSR200, SOAPY_SDR_ABI_VERSION);

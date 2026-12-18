@@ -1,0 +1,18 @@
+# Builds rsr200_tcp, the SoapySDR module and the panel app on Linux and runs the tests against
+# the simulated RSR200.
+name: Linux build
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake g++ libsoapysdr-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+      - run: tools/rsr200_tcp/build-linux.sh
+      - run: cmake -S . -B build -DRSR200_BUILD_TESTS=ON && cmake --build build -j2
+      - run: ctest --test-dir build --output-on-failure
+      - run: cmake -S tools/rsr200_panel -B build-panel && cmake --build build-panel -j2   # the panel app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rsr200_tcp-linux-x64
+          path: tools/rsr200_tcp/out/rsr200_tcp
