@@ -475,8 +475,17 @@ std::string ControlServer::applyProfile(const std::string &name)
         if (values.count(k) && k != "antenna") order.push_back(k);
     for (const auto &kv : values)
         if (kv.first != "band" && std::find(order.begin(), order.end(), kv.first) == order.end()) order.push_back(kv.first);
+    // A profile is shared by all programs in rsr200.conf: keys of another host
+    // (auto_input and digital_gain of rsr200_server, in OnAir) are left out.
+    Args known;
+    try {
+        known = _host.state();
+    } catch (const std::exception &) {
+    }
     std::string firstError;
     for (const auto &k : order) {
+        if (!known.empty() && !known.count(k) && std::find(_host.profileKeys.begin(), _host.profileKeys.end(), k) == _host.profileKeys.end())
+            continue;
         std::string e = _host.set ? _host.set(k, values[k]) : std::string("not writable");
         if (!e.empty() && firstError.empty()) firstError = k + ": " + e;
     }
