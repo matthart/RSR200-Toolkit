@@ -19,3 +19,14 @@ jobs:
         with:
           name: rsr200_onair-windows-x64-soapy0.8
           path: out/rsr200_onair.dll
+  panel:
+    # rsr200_panel.exe, the control panel app, with Visual Studio (as build-rsr200-panel.ps1)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S tools/rsr200_panel -B build-panel -A x64
+      - run: cmake --build build-panel --config Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rsr200_panel-windows-x64
+          path: build-panel/Release/rsr200_panel.exe

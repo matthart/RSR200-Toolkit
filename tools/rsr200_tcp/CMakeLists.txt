@@ -6,6 +6,9 @@
 #   cmake --build build-tcp --config Release
 cmake_minimum_required(VERSION 3.15)
 project(rsr200_tcp LANGUAGES CXX)
+if(WIN32)
+    enable_language(RC)
+endif()
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,9 +26,12 @@ add_executable(rsr200_tcp
     ${RSR200_SRC}/ControlServer.cpp
 )
 target_include_directories(rsr200_tcp PRIVATE "${RSR200_SRC}")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/RSR200Panel.cmake")
+rsr200_embed_panel(rsr200_tcp) # the control panel page, served by the control port
 find_package(Threads REQUIRED)
 target_link_libraries(rsr200_tcp Threads::Threads)
 if(WIN32)
+    target_sources(rsr200_tcp PRIVATE rsr200_tcp.rc) # the antenna icon
     target_link_libraries(rsr200_tcp ws2_32)
 else()
     target_link_libraries(rsr200_tcp ${CMAKE_DL_LIBS}) # dlopen of libftd3xx.so

@@ -5,6 +5,28 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
 
 ## 1.2.0 - 2026-12-17
 
+* **Control panel** (`panel/index.html`): a window or a strip next to the
+  program for antenna, supply, RLA4 direction, ATT, the five combining modes
+  with plain explanations, diversity mixing (drag pad, level meter, Find
+  null / peak), and a Receiver tab (status and log, settings, profiles,
+  diagnostics). Built into the driver and `rsr200_tcp` (served at
+  http://127.0.0.1:55590/), stay on top with the pin button (Chrome/Edge),
+  launchers `rsr200-panel.cmd` and `rsr200-panel.sh`. The profile selection
+  sits at the bottom; the window follows its content's height.
+* **Panel app** `rsr200_panel` (`tools/rsr200_panel`): the panel in a window of
+  its own, without a browser (WebView2 on Windows, WebKitGTK on Linux), with
+  real stay on top, remembered position, and a desktop shortcut from
+  `build-rsr200-panel.ps1` / `build-all` (step `panel`).
+* The **SoapySDR driver** opens the control port too, with profiles from the
+  settings file it read, and passes its log to the panel. New first setting
+  `control` (This program / External panel): with External panel the
+  program's antenna, ATT, direction and diversity values are ignored and the
+  panel's apply.
+* The **SDR++ module** opens the control port too while the source runs, with
+  a new **Control** choice in its menu (This program / External panel). With
+  External panel the menu follows the panel and keeps its values for the next
+  start.
+* `rsr200_tcp.exe` and `rsr200_panel.exe` have an antenna icon.
 * `rsr200_tcp` is a hub: next to the rtl_tcp client, any number of control
   tools connect to its **control port** (127.0.0.1:55590) and change antenna,
   antenna power, RLA4 direction, diversity, ATT and VHF preamp while the stream

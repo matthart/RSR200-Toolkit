@@ -9,11 +9,27 @@
 #include <SoapySDR/Formats.hpp>
 #include <SoapySDR/Logger.hpp>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef SOCKET test_socket;
+#define TEST_CLOSE closesocket
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+typedef int test_socket;
+#define TEST_CLOSE close
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <thread>
 
@@ -169,16 +185,147 @@ static void testProfiles()
     CHECK(crlf == "a = 1\r\n\r\n[profile P]\r\nb = 2\r\n");
 }
 
+// --- Control port hosted by the driver (docs/control-protocol.md) ----------
+
+static test_socket controlConnect(int port)
+{
+    test_socket t = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(uint16_t(port));
+    ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    if (::connect(t, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
+        TEST_CLOSE(t);
+        return test_socket(-1);
+    }
+    return t;
+}
+
+static void controlSend(test_socket s, const std::string &line)
+{
+    const std::string l = line + "\n";
+    ::send(s, l.data(), int(l.size()), 0);
+}
+
+// Reads lines until one starts with 'until' (returned) or 3 s pass ("").
+static std::string controlRead(test_socket s, const std::string &until, std::string *seen = nullptr)
+{
+    std::string line;
+    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < end) {
+        fd_set set;
+        FD_ZERO(&set);
+        FD_SET(s, &set);
+        timeval tv = {0, 100000};
+        if (::select(int(s + 1), &set, nullptr, nullptr, &tv) <= 0) continue;
+        char ch;
+        if (::recv(s, &ch, 1, 0) != 1) return "";
+        if (ch == '\r') continue;
+        if (ch != '\n') { line += ch; continue; }
+        if (seen) *seen += line + "\n";
+        if (line.compare(0, until.size(), until) == 0) return line;
+        line.clear();
+    }
+    return "";
+}
+
+static void testControlPort()
+{
+    const int port = 55611;
+    auto f = std::unique_ptr<FakeRSR200>(new FakeRSR200());
+    FakeRSR200 *fk = f.get();
+    SoapyRSR200 d(std::move(f), {{"control_port", std::to_string(port)}, {"ant1", "12v"}});
+    CHECK(d.controlPort() == port);
+    CHECK(d.readSetting("control") == "host");
+    CHECK(d.getSettingInfo().front().key == "control");
+
+    test_socket s = controlConnect(port);
+    CHECK(s != test_socket(-1));
+    if (s == test_socket(-1)) return;
+    CHECK(controlRead(s, "RSR200 ").find("RSR200 1") == 0);
+
+    // This program in control: the panel sees the values but cannot change them
+    std::string seen;
+    controlSend(s, "get control antenna ant1");
+    CHECK(!controlRead(s, "ok", &seen).empty());
+    CHECK(seen.find("control=host") != std::string::npos);
+    CHECK(seen.find("ant1=12v") != std::string::npos);
+    controlSend(s, "set antenna=HF2");
+    CHECK(controlRead(s, "error").find("control=host") != std::string::npos);
+    CHECK(d.getAntenna(SOAPY_SDR_RX, 0) == "HF1");
+
+    // The program hands over: the panel's writes go through, the program's are ignored
+    d.writeSetting("control", "external");
+    CHECK(d.readSetting("control") == "external");
+    CHECK(!controlRead(s, "state control=external").empty());
+    controlSend(s, "set antenna=HF2");
+    CHECK(!controlRead(s, "ok").empty());
+    CHECK(d.getAntenna(SOAPY_SDR_RX, 0) == "HF2");
+    d.setAntenna(SOAPY_SDR_RX, 0, "HF1"); // the program's own value: ignored
+    CHECK(d.getAntenna(SOAPY_SDR_RX, 0) == "HF2");
+    d.writeSetting("ant2", "off");
+    controlSend(s, "set gain2=-5");
+    CHECK(!controlRead(s, "ok").empty());
+    d.setGain(SOAPY_SDR_RX, 0, 7);
+    CHECK(d.readSetting("gain2") == "-5");
+    CHECK((fk->att2 & 0x7F) == 12);
+    d.writeSetting("adc_clock", "100.0"); // the sample rate stays the program's
+    CHECK(fk->clock10 == 1000);
+    controlSend(s, "set control=host");
+    CHECK(controlRead(s, "error").find("read-only") != std::string::npos);
+
+    // Back to the program
+    d.writeSetting("control", "host");
+    d.setAntenna(SOAPY_SDR_RX, 0, "HF1");
+    CHECK(d.getAntenna(SOAPY_SDR_RX, 0) == "HF1");
+    bool threw = false;
+    try { d.writeSetting("control", "nobody"); } catch (const std::exception &) { threw = true; }
+    CHECK(threw);
+    TEST_CLOSE(s);
+
+    // The panel page is built in
+    test_socket h = controlConnect(port);
+    CHECK(h != test_socket(-1));
+    if (h != test_socket(-1)) {
+        const std::string req = "GET / HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) + "\r\n\r\n";
+        ::send(h, req.data(), int(req.size()), 0);
+        std::string page;
+        char buf[4096];
+        auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (page.find("</html>") == std::string::npos && std::chrono::steady_clock::now() < end) {
+            int n = int(::recv(h, buf, sizeof(buf), 0));
+            if (n <= 0) break;
+            page.append(buf, size_t(n));
+        }
+        CHECK(page.compare(0, 15, "HTTP/1.1 200 OK") == 0);
+        CHECK(page.find("<title>RSR200 control panel</title>") != std::string::npos);
+        CHECK(page.find("</html>") != std::string::npos);
+        TEST_CLOSE(h);
+    }
+
+    // A second receiver cannot get the same port: it runs without one
+    auto f2 = std::unique_ptr<FakeRSR200>(new FakeRSR200());
+    SoapySDR::setLogLevel(SOAPY_SDR_ERROR);
+    SoapyRSR200 d2(std::move(f2), {{"control_port", std::to_string(port)}});
+    SoapySDR::setLogLevel(SOAPY_SDR_WARNING);
+    CHECK(d2.controlPort() == 0);
+    auto f3 = std::unique_ptr<FakeRSR200>(new FakeRSR200());
+    SoapyRSR200 d3(std::move(f3), {{"control_port", "off"}, {"control", "external"}});
+    CHECK(d3.controlPort() == 0 && d3.readSetting("control") == "external");
+}
+
 int main()
 {
     SoapySDR::setLogLevel(SOAPY_SDR_WARNING);
     testProtocolHelpers();
     testConfigFile();
     testProfiles();
+    testControlPort();
 
     auto fakeOwned = std::unique_ptr<FakeRSR200>(new FakeRSR200());
     FakeRSR200 *fake = fakeOwned.get();
-    SoapyRSR200 dev(std::move(fakeOwned), {{"adc_clock", "120.0"}});
+    SoapyRSR200 dev(std::move(fakeOwned), {{"adc_clock", "120.0"}, {"control_port", "off"}});
 
     // Open sequence
     CHECK(dev.getHardwareInfo()["serial"] == "0025");
@@ -370,7 +517,7 @@ int main()
     {
         auto f2 = std::unique_ptr<FakeRSR200>(new FakeRSR200());
         FakeRSR200 *fk = f2.get();
-        SoapyRSR200 d2(std::move(f2), {{"antenna_power", "true"}, {"vhf_preamp", "true"}, {"gain", "-3"}});
+        SoapyRSR200 d2(std::move(f2), {{"antenna_power", "true"}, {"vhf_preamp", "true"}, {"gain", "-3"}, {"control_port", "off"}});
         CHECK(fk->switches == (SW_PWR1_ON | SW_VHF_PREAMP));
         CHECK(fk->att1 == (10 | 0x80));
         CHECK(d2.readSetting("antenna_power") == "true");
@@ -379,7 +526,7 @@ int main()
         auto f3 = std::unique_ptr<FakeRSR200>(new FakeRSR200());
         FakeRSR200 *fk = f3.get();
         SoapyRSR200 d3(std::move(f3), {{"ant1", "rla4"}, {"rla4_dir1", "30"}, {"dsp_mode", "diversity"}, {"input2", "hf2"},
-                                       {"div_magnitude", "2"}, {"div_phase", "45"}, {"gain2", "-10"}});
+                                       {"div_magnitude", "2"}, {"div_phase", "45"}, {"gain2", "-10"}, {"control_port", "off"}});
         CHECK(fk->switches == (SW_ADC2_HF2 | SW_PWR1_ON | SW_PWR1_CONTROL));
         CHECK(fk->antCtrl1 == 39);
         CHECK(fk->dspMode == DSP_DIVERSITY && fk->mixMag == 16384 && fk->mixPhase == 8192);
@@ -389,7 +536,7 @@ int main()
         // antenna_power follows the selected input: HF2 -> control unit 2
         auto f4 = std::unique_ptr<FakeRSR200>(new FakeRSR200());
         FakeRSR200 *fk = f4.get();
-        SoapyRSR200 d4(std::move(f4), {{"antenna", "HF2"}, {"antenna_power", "true"}});
+        SoapyRSR200 d4(std::move(f4), {{"antenna", "HF2"}, {"antenna_power", "true"}, {"control_port", "off"}});
         CHECK(fk->switches == (SW_ADC2_HF2 | SW_PWR2_ON));
     }
 
@@ -399,7 +546,7 @@ int main()
         auto f5 = std::unique_ptr<FakeRSR200>(new FakeRSR200());
         FakeRSR200 *fk = f5.get();
         std::string added;
-        ConfigValues args = mergeConfig({{"driver", "rsr200"}, {"serial", "0025"}},
+        ConfigValues args = mergeConfig({{"driver", "rsr200"}, {"serial", "0025"}, {"control_port", "off"}},
                                         parseConfig("ant1=rla4\nrla4_dir1=90\n", "cascade"), added);
         SoapyRSR200 d5(std::move(f5), args);
         d5.setAntenna(SOAPY_SDR_RX, 0, "HF1");

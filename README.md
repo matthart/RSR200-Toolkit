@@ -10,7 +10,10 @@ use the ExtIO DLL.
 It also contains a native module for [SDR++](https://www.sdrpp.org) and an
 [rtl_tcp server](#rtl_tcp-server-for-eg-welleio) for programs such as
 [welle.io](https://www.welle.io), which share the receiver code with the
-SoapySDR driver.
+SoapySDR driver, and an external [control panel](#control-panel) that sets
+antenna, RLA4 direction, ATT and diversity while a program streams.
+
+<p align="center"><img src="docs/images/panel-hf1-rla4.png" width="300" alt="RSR200 control panel: HF1 with RLA4 direction picker"> <img src="docs/images/panel-diversity.png" width="300" alt="RSR200 control panel: diversity mixing with drag pad and level meter"></p>
 
 > **AI notice.** This software was created with the help of AI: the code, the
 > build scripts and this documentation were written largely by
@@ -25,7 +28,7 @@ It was written from Reuter's protocol description *Datenprotokolle RSR200*,
 issue 0.52, for **firmware 2.25**. Its automatic tests run against a simulated
 RSR200.
 
-**Version 1.1.1** (see [CHANGELOG.md](CHANGELOG.md)). The driver reports its
+**Version 1.2.0** (see [CHANGELOG.md](CHANGELOG.md)). The driver reports its
 version as `driver_version` in the hardware info (`SoapySDRUtil --probe`) and
 in the log line when the receiver opens.
 
@@ -57,10 +60,11 @@ Ready-built files for Windows x64 are on the
 | `rsr200_sdrangel.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
 | `rsr200_foxsdr.dll` | FoxSDR (MSVC, FoxSDR's SoapySDR ABI) | a folder that FoxSDR gets in `SOAPY_SDR_PLUGIN_PATH` from a starter, see [FoxSDR](#foxsdr) |
 | `rsr200_sdrpp.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
+| `rsr200_panel.exe` | the [control panel](#control-panel) app, for every program | any folder, e.g. `C:\radio\RSR200_CONFIG` |
 | `rsr200_tcp.exe` | welle.io and other rtl_tcp programs | any folder, e.g. `C:\radio\RSR200_CONFIG`, see [rtl_tcp server](#rtl_tcp-server-for-eg-welleio) |
 | `rsr200.conf.example` | the [settings file](#settings-file) to start from | rename to `rsr200.conf` |
 
-All of them also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
+All of them except `rsr200_panel.exe` also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
 [Install for OnAir](#install-for-onair), step 1). To build them yourself, see
 the sections below.
 
@@ -80,6 +84,7 @@ Settings (in OnAir: **Radio settings**, in this order):
 
 | Key | Shown as | Values | |
 |---|---|---|---|
+| `control` | Control | host / external | Who sets antenna, supply, direction, ATT and diversity: this program (default) or the [control panel](#control-panel). With `external` the program's own values for them are ignored |
 | `input1` | CH1 input | hf1 / vhf | Input of channel 1 |
 | `vhf_preamp` | CH1 VHF preamp | true / false | The 24 dB VHF preamplifier |
 | `ant1` | CH1 antenna | off / 12v / rla4 | Control unit 1, on HF1 or VHF (whichever channel 1 uses): off, plain +12 V, or RLA4 (+12 V with direction data) |
@@ -124,6 +129,62 @@ Set `input2=hf2` and `dsp_mode=diversity`. The RSR200 then adds channel 2
 The best phase can change after a restart of the RSR200 or a change of the ADC
 clock (manual 6.4).
 
+## Control panel
+
+A small window next to OnAir (or SDR++, SDRangel, FoxSDR, welle.io with `rsr200_tcp`)
+for what the programs' settings lists make clumsy: antenna and supply, RLA4
+direction, ATT, the five ways the two ADCs work together, and diversity mixing
+with a live level meter and "Find null". A Receiver tab shows temperature,
+GPS, clock, sample rate, packets and the program's log, has the other settings,
+the profiles of `rsr200.conf` and diagnostics. Two layouts: a window (collapses
+to one line) and a strip across the screen in three sizes.
+
+![The control panel as a strip across the screen](docs/images/panel-strip.png)
+
+<p align="center"><img src="docs/images/panel-receiver.png" width="300" alt="Receiver tab: temperature, GPS, clock, rates, packets and the program's log"></p>
+
+The driver, the SDR++ module and `rsr200_tcp` all serve it, the same page, from memory:
+
+1. Start the stream in the program as usual. The driver opens its control port
+   (127.0.0.1:55590) with the receiver.
+2. Open the panel: the **RSR200 panel** app (desktop shortcut, see below), or
+   `rsr200-panel.cmd` / `panel/rsr200-panel.sh` (Edge, Chrome or Chromium as a
+   small app window), or http://127.0.0.1:55590/ in any browser.
+3. In the program's RSR200 settings set **Control** to **External panel**.
+   Until then the panel shows the values but its buttons are greyed out, and
+   its banner says who is in control. `rsr200_tcp` has no controls of its own,
+   so there the panel is always in control.
+
+The pin button keeps the panel on top of all other windows, and the window
+grows and shrinks with its content (switching from Diversity to Serial low makes
+it shorter). That works best in the panel app; in an Edge/Chrome app window too,
+and Chrome or Edge 116+ can pin a browser tab's panel as a small window. Firefox
+shows the panel but cannot pin it. The panel reconnects by itself when the
+program restarts the stream, and the app waits for the receiver if it starts
+first.
+
+**The panel app** (`tools/rsr200_panel`, `rsr200_panel.exe` on Windows) is a
+small window without browser frame that shows the same page through the
+system's web view: WebView2 on Windows 10/11 (built in), WebKitGTK on Linux.
+It remembers where its window was. Build it on Windows with
+`tools\rsr200_panel\build-rsr200-panel.ps1 -Install C:\radio\RSR200_CONFIG`
+(Visual Studio Build Tools, CMake; it also puts an "RSR200 panel" shortcut on
+the desktop), or with `build-all` (step `panel`). On Linux:
+`sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev`, then
+`cmake -S tools/rsr200_panel -B build-panel && cmake --build build-panel`.
+`rsr200_panel <port>` for another port. On Wayland the compositor decides
+whether a window may stay on top.
+
+Device arguments or settings file keys: `control=external` (start with the
+panel in control), `control_port=<port>` (default 55590, `off` = no control
+port), `control_address=<address>` (default 127.0.0.1; `0.0.0.0` lets other
+computers in, without a password), `panel_dir=<folder>` (serve the panel from
+files instead, for trying changes). Only one program can hold the port: a
+second receiver or program runs without it and says so in its log.
+
+The panel's source is `panel/index.html` (one file, no external files); the
+protocol, for scripts and other tools, is in `docs/control-protocol.md`.
+
 Not done yet: LAN (TCP/UDP), both channels as two streams at once, control data
 for RFA2 and RAP1/RAP2 (only off, +12 V and RLA4 are offered), firmware update.
 Use Reuter's own software for a firmware update.
@@ -166,6 +227,12 @@ there, one program after the other, and prints a summary at the end:
    `rsr200.conf` and the FoxSDR module (`modules0.9`). The script creates
    `rsr200.conf` there (or moves it from `%APPDATA%\SoapyRSR200`), writes
    `FtdiDll` into it, and sets the user environment variable `RSR200_CONFIG` to it.
+
+   Before it builds anything, the script checks that `FtdiDll` (by default
+   `FTD3XXWU.dll` in the `Settings` folder) exists. If it does not, it stops
+   and says where to download it: FTDI does not allow passing the file on, so
+   you get the 64-bit `FTD3XXWU.dll` yourself from
+   <https://ftdichip.com/drivers/d3xx-drivers/>.
 
 To build only some programs: `build-all.cmd -Only onair,sdrpp` (names: onair,
 sdrangel, foxsdr, sdrpp, rtltcp). The OnAir build runs `build-msys2.sh` in MSYS2's
@@ -427,6 +494,12 @@ the `sdrpp_core.dll` it loads into.
    a CH2 block (input, ADC combining, antenna, RLA4 direction, ATT) and the
    receiver settings. In **Antenna diversity** the magnitude and phase controls
    appear, with buttons for fine steps (Ctrl+click on a slider to type a value).
+5. For the control panel set **Control** to **External panel**. The module opens
+   the control port (http://127.0.0.1:55590/) while the source runs, and the menu
+   shows the address. With External panel the menu's CH1, CH2 and receiver
+   controls are greyed out and follow what the panel sets; SDR++ keeps those
+   values for the next start. ADC clock, sample rate and sample width stay in
+   SDR++'s menu. `"controlPort": 0` in `rsr200_config.json` turns the port off.
 
 If SDR++ crashes when it loads the module, the module was built from a different
 SDR++ version than the one you run: build again with `-SdrppRef` set to your

@@ -11,11 +11,14 @@
 #include <config.h>
 #include <gui/smgui.h>
 
+#include "ConfigFile.hpp"
+#include "ControlServer.hpp"
 #include "Receiver.hpp"
 #include "Version.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -49,6 +52,14 @@ const float DIR_STEP = 15.0f; // the RLA4 itself has 232 steps over 180 degrees
 const char *BITS_TXT = "Auto\00016 bit\00024 bit\0";
 const char *const BITS[] = {"auto", "16", "24"};
 const char *AUTOATT_TXT = "Off\0-6 dB\0-12 dB\0-18 dB\0-24 dB\0-30 dB\0";
+const char *CONTROL_TXT = "This program\0External panel\0";
+
+int indexOf(const char *const *list, int n, const std::string &v, int def)
+{
+    for (int i = 0; i < n; i++)
+        if (v == list[i]) return i;
+    return def;
+}
 
 void sdrppLog(rsr200::LogLevel level, const std::string &msg)
 {
@@ -80,6 +91,7 @@ public:
         refresh();
         config.acquire();
         std::string conf = config.conf["device"];
+        external = config.conf.value("control", std::string("host")) == "external";
         config.release();
         select(conf);
 
@@ -241,7 +253,14 @@ private:
         args["frequency"] = std::to_string(_this->freq);
         try {
             auto transport = rsr200::openUsb(_this->selected, -1, "");
-            _this->rx.reset(new rsr200::Receiver(std::move(transport), args, sdrppLog));
+            _this->rx.reset(new rsr200::Receiver(std::move(transport), args,
+                                                 [_this](rsr200::LogLevel level, const std::string &msg) {
+                                                     sdrppLog(level, msg);
+                                                     if (level == rsr200::LOG_DEBUG) return;
+                                                     if (rsr200::ControlServer *c = _this->logTarget.load())
+                                                         c->log((level == rsr200::LOG_ERROR ? "ERROR: "
+                                                                 : level == rsr200::LOG_WARNING ? "WARNING: " : "") + msg);
+                                                 }));
             _this->rx->setSampleRate(_this->sampleRate());
         } catch (const std::exception &e) {
             flog::error("RSR200: {0}", e.what());
@@ -252,6 +271,7 @@ private:
         _this->rx->activate();
         _this->running = true;
         _this->worker = std::thread(&RSR200SourceModule::workerLoop, _this);
+        _this->startControl();
         flog::info("RSR200: started, serial {0}, firmware {1}", _this->rx->serial(), _this->rx->firmwareText());
     }
 
@@ -259,6 +279,9 @@ private:
     {
         auto _this = (RSR200SourceModule *)ctx;
         if (!_this->running) return;
+        if (_this->external) _this->syncFromReceiver(); // keep what the panel set
+        _this->logTarget = nullptr;
+        _this->control.reset(); // no more calls into the receiver from the panel
         _this->running = false;
         _this->stream.stopWriter();
         if (_this->rx) _this->rx->deactivate();
@@ -291,11 +314,86 @@ private:
         }
     }
 
+    // ---- Control port for the external panel (docs/control-protocol.md) ---------
+
+    // Opens 127.0.0.1:<controlPort> (default 55590, 0 = off) while the source runs.
+    void startControl()
+    {
+        config.acquire();
+        const int port = config.conf.value("controlPort", rsr200::CONTROL_DEFAULT_PORT);
+        config.release();
+        controlNote.clear();
+        if (port <= 0) { controlNote = "Control port is off (controlPort = 0)"; return; }
+
+        rsr200::ControlServer::Host h;
+        h.name = "sdrpp";
+        try {
+            rsr200::ConfigFile cfg = rsr200::loadConfig(rsr200::configPath(""), "sdrpp");
+            h.configPath = cfg.path;
+            h.section = cfg.section;
+        } catch (const std::exception &e) {
+            flog::warn("RSR200: {0}", e.what());
+        }
+        h.profileKeys = rsr200::receiverProfileKeys();
+        h.state = [this]() {
+            rsr200::Args s = rsr200::receiverControlState(*rx);
+            s["control"] = external ? "external" : "host";
+            return s;
+        };
+        // The server only calls this while control=external.
+        h.set = [this](const std::string &key, const std::string &value) -> std::string {
+            // These change the sample rate, which SDR++ has to know: they stay in SDR++'s menu.
+            if (key == "adc_clock" || key == "auto_clock" || key == "bits")
+                return "set in SDR++ (source menu, while stopped)";
+            return rsr200::receiverControlSet(*rx, key, value);
+        };
+        control.reset(new rsr200::ControlServer(std::move(h), sdrppLog));
+        std::string err;
+        if (!control->start("127.0.0.1", port, err)) {
+            flog::warn("RSR200: control port 127.0.0.1:{0}: {1}; no control panel", port, err);
+            controlNote = "Port " + std::to_string(port) + " is in use (another RSR200 program?)";
+            control.reset();
+            return;
+        }
+        logTarget = control.get();
+        controlUrl = "http://127.0.0.1:" + std::to_string(control->port()) + "/";
+        flog::info("RSR200: control panel at http://127.0.0.1:{0}/ (control={1})", control->port(),
+                   external ? "external" : "host");
+    }
+
+    // Takes over what the panel set, so the menu shows it and the next start uses it.
+    void syncFromReceiver()
+    {
+        if (!rx) return;
+        try {
+            auto upd = [this](const char *key, int &v, int nv) { if (v != nv) { v = nv; save(key, v); } };
+            auto updf = [this](const char *key, float &v, float nv) { if (std::fabs(v - nv) > 1e-4f) { v = nv; save(key, v); } };
+            auto updb = [this](const char *key, bool &v, bool nv) { if (v != nv) { v = nv; save(key, v); } };
+            upd("input1", input1, indexOf(INPUT1, 2, rx->readSetting("input1"), input1));
+            upd("input2", input2, indexOf(INPUT2, 2, rx->readSetting("input2"), input2));
+            upd("dsp", dsp, indexOf(DSP, 5, rx->readSetting("dsp_mode"), dsp));
+            updf("divMag", divMag, std::stof(rx->readSetting("div_magnitude")));
+            updf("divPhase", divPhase, std::stof(rx->readSetting("div_phase")));
+            updb("vhfPreamp", vhfPreamp, rx->readSetting("vhf_preamp") == "true");
+            upd("autoAtt", autoAtt, std::clamp(std::atoi(rx->readSetting("auto_att").c_str()), 0, 5));
+            updb("gpsControl", gpsControl, rx->readSetting("gps_control") == "true");
+            updb("iqSwap", iqSwap, rx->readSetting("iq_swap") == "true");
+            for (int u = 0; u < 2; u++) {
+                const std::string k = std::to_string(u + 1);
+                upd(("ant" + k).c_str(), ant[u], indexOf(ANT, 3, rx->readSetting("ant" + k), ant[u]));
+                updf(("dir" + k).c_str(), dir[u], std::stof(rx->readSetting("rla4_dir" + k)));
+                updf(("gain" + k).c_str(), gainCh[u], std::stof(rx->readSetting("gain" + k)));
+            }
+        } catch (const std::exception &e) {
+            flog::warn("RSR200: {0}", e.what());
+        }
+    }
+
     // ---- Menu --------------------------------------------------------------------
 
     void apply(const char *key, const std::string &value)
     {
-        if (!running || !rx) return;
+        if (!running || !rx || external) return;
         try { rx->writeSetting(key, value); }
         catch (const std::exception &e) { flog::error("RSR200: {0}", e.what()); }
     }
@@ -344,6 +442,33 @@ private:
             core::setInputSampleRate(_this->sampleRate());
         }
         if (_this->running) SmGui::EndDisabled();
+
+        SmGui::LeftLabel("Control");
+        SmGui::FillWidth();
+        int ctl = _this->external ? 1 : 0;
+        if (SmGui::Combo(CONCAT("##_rsr200_ctl_", n), &ctl, CONTROL_TXT)) {
+            _this->external = ctl == 1;
+            config.acquire();
+            config.conf["control"] = ctl == 1 ? "external" : "host";
+            config.release(true);
+            if (_this->control) _this->control->changed();
+        }
+        if (_this->running && _this->control) {
+            SmGui::Text(((_this->external ? "Panel in control: " : "Panel watches: ") + _this->controlUrl).c_str());
+        } else if (!_this->controlNote.empty()) {
+            SmGui::Text(_this->controlNote.c_str());
+        }
+
+        // While the panel is in control, the menu follows it and its own controls are locked.
+        const bool locked = _this->external;
+        if (locked && _this->running) {
+            auto now = std::chrono::steady_clock::now();
+            if (now - _this->lastSync > std::chrono::milliseconds(250)) {
+                _this->lastSync = now;
+                _this->syncFromReceiver();
+            }
+        }
+        if (locked) SmGui::BeginDisabled();
 
         const bool div = _this->dsp == DSP_DIV;
         for (int u = 0; u < 2; u++) {
@@ -458,6 +583,7 @@ private:
             _this->save("iqSwap", _this->iqSwap);
             _this->apply("iq_swap", boolText(_this->iqSwap));
         }
+        if (locked) SmGui::EndDisabled();
 
         if (_this->running && _this->rx) {
             std::string t = _this->rx->readSensor("temperature");
@@ -491,6 +617,12 @@ private:
     float dir[2] = {0, 0}, gainCh[2] = {0, 0};
     float divMag = 1.0f, divPhase = 0.0f;
     bool vhfPreamp = false, gpsControl = true, iqSwap = false;
+
+    std::atomic<bool> external{false};             // control=external: the panel sets the receiver
+    std::unique_ptr<rsr200::ControlServer> control; // while running
+    std::atomic<rsr200::ControlServer *> logTarget{nullptr};
+    std::string controlNote, controlUrl;
+    std::chrono::steady_clock::time_point lastSync;
 };
 
 MOD_EXPORT void _INIT_()

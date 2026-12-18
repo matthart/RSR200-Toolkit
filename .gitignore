@@ -16,3 +16,5 @@ foxsdr/out/
 build-all.json
 tools/rsr200_tcp/work/
 tools/rsr200_tcp/out/
+tools/rsr200_panel/work/
+tools/rsr200_panel/out/
