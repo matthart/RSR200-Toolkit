@@ -7,7 +7,7 @@
 # SDK headers from NuGet). The WebView2 runtime is part of Windows 10 and 11.
 #
 # Usage (PowerShell, in this folder):
-#   powershell -ExecutionPolicy Bypass -File .\build-rsr200-control.ps1 -Install C:\radio\RSR200_CONFIG [-NoShortcut]
+#   powershell -ExecutionPolicy Bypass -File .\build-rsr200-control.ps1 -Install C:\radio\RSR200\bin [-NoShortcut]
 param(
     [string]$Install = "",
     [switch]$NoShortcut
