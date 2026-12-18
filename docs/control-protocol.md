@@ -89,7 +89,7 @@ Writable (as in the driver's settings, see README):
 | `antenna` | `HF1`, `VHF` (channel 1), `HF2` (channel 2 alone) |
 | `input1` | `hf1`, `vhf` |
 | `input2` | `ch1` (channel 1's input), `hf2` |
-| `dsp_mode` | `parallel`, `serial_lower`, `serial_upper`, `diversity`, `separate` |
+| `dsp_mode` | `parallel`, `serial_lower`, `serial_upper`, `diversity`, `separate`, `dual` (two receivers: channel 1 and channel 2 each with its own input, ATT and frequency, two streams) |
 | `div_magnitude` | 0 .. 8, weight of channel 2 in the diversity sum |
 | `div_phase` | -180 .. 180 degrees, phase of channel 2 in the sum |
 | `ant1`, `ant2` | `off`, `12v`, `rla4` (antenna control of HF1/VHF, HF2) |
@@ -115,11 +115,14 @@ Read-only:
 | `link` | `usb` or `lan` |
 | `address` | the RSR200's IP address with `link=lan`, else empty |
 | `frequency` | Hz, as the host program set it |
+| `frequency2` | Hz of channel 2 with `dsp_mode=dual` (else the same as `frequency`) |
+| `dual_streams` | `true` when the host can deliver two streams (SoapySDR channels 0 and 1, or `rsr200_server`'s second port): the panel offers Two receivers only then |
 | `sample_rate`, `rate_actual` | Hz the RSR200 delivers (the same value) |
 | `decimation` | ADC clock / sample rate, e.g. `64` |
 | `channels` | channels on USB, `1` or `2` |
 | `att` | dB, attenuator of the delivered channel |
 | `packets`, `packets_lost`, `packets_dropped` | USB packets received, lost on the way (counter gaps), dropped because the program read too slowly |
+| `level2` | as `level`, for channel 2 with `dsp_mode=dual` |
 | `level` | power of the delivered I/Q in dBFS (0 = full scale), averaged over about 64k samples; empty while nothing streams. For a noise bar and a "find the null" sweep of `div_phase`/`div_magnitude`. |
 | `temperature` | °C |
 | `gps_correction` | clock correction from the GPS |
@@ -140,6 +143,16 @@ Host-specific keys, `rsr200_server`:
 | `rate_requested` | Hz the rtl_tcp client asked for, empty without a client |
 | `resampling` | `true` when `rsr200_server` resamples to `rate_requested` |
 | `client_gain` | dB of tuner gain the client set, empty without one |
+| `listen2` | address:port of the second rtl_tcp port (channel 2 of two receivers), empty when off |
+| `client2`, `rate_requested2` | as `client` and `rate_requested`, for the second port |
+| `record` | `true` while an IQ recording runs. Writable: `true` starts, `false` stops |
+| `record_channels` | `1`, `2` or `both`. Writable. `2` and `both` record channel 2 with `dsp_mode=dual` |
+| `record_dir` | folder for the WAV files. Writable while no recording runs |
+| `record_start` | local start time of a scheduled recording, `YYYY-MM-DD HH:MM` (`HH:MM` is accepted when writing: the next such time); empty = none. Writable |
+| `record_minutes` | length in minutes, `0` = until stopped. Writable; also ends a recording started by hand |
+| `record_file` | the file(s) being written, `|` between channel 1 and channel 2 |
+| `record_seconds`, `record_bytes` | length and size of the running recording |
+| `record_error` | why the last recording stopped (disk full, folder not writable), else empty |
 
 ### Profiles
 

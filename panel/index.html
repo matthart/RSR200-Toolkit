@@ -134,6 +134,11 @@ fieldset:disabled .pad{cursor:not-allowed}
 .tiny svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .chip{font-size:10px;font-weight:600;padding:3px 6px;border-radius:4px;background:#1f252d;color:#6b7480}
 .chip.on{background:var(--bad);color:#1a0705}
+.chip.rec{border:0;cursor:pointer;font-family:inherit;height:auto;line-height:1.4}
+.chip.rec.on{background:#e5483d;color:#fff}
+.grid2.dual{align-items:start}
+.dualcol{gap:10px;min-width:0}
+.note.bad{color:#ff8a7a}
 .lvls{display:flex;gap:2px;padding:3px;border-radius:8px;background:var(--well)}
 .lvls button{width:32px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;border:0;background:transparent;color:var(--dim);padding:0}
 .lvls button.on{background:var(--sel);color:var(--acc)}
@@ -256,7 +261,7 @@ function clock() { const d = new Date(); return [d.getHours(), d.getMinutes(), d
 function rxTab() {
   const d = K.dsp_mode;
   if (d === 'separate') return 'hf2';
-  if (d === 'diversity' || d === 'serial_lower' || d === 'serial_upper') return 'both';
+  if (d === 'diversity' || d === 'serial_lower' || d === 'serial_upper' || d === 'dual') return 'both';
   return K.input1 === 'vhf' ? 'vhf' : 'hf1';
 }
 function follow() {
@@ -320,7 +325,10 @@ const COMBOS = {
   serial_upper: ['Serial up', 'SerU', 'Serial upper: one antenna, ADCs take turns', 'Like Serial lower, but it damps the neighbouring Nyquist zone above instead.', 'Use when you listen just below a multiple of half the ADC clock and see mirror signals.'],
   diversity: ['Diversity', 'Div', 'Diversity: two antennas', 'HF1 and HF2 each go to their own ADC. HF2 is shifted in phase and level and then added to HF1, so an interferer that reaches both antennas can be cancelled, or a wanted signal added up.', 'Use with two antennas a few metres or more apart, for local noise (power line, switching supplies).'],
   separate: ['CH2 alone', 'Sep', 'CH2 alone: HF2 only', 'Only channel 2, the HF2 input, goes to the program. HF1 is idle.', 'The same as the HF2 tab.'],
+  dual: ['Two receivers', 'Dual', 'Two receivers: CH1 and CH2 on their own', 'Each ADC is a receiver of its own, with its own antenna, attenuator and frequency. The program gets two streams: SDRangel two SoapySDR channels, rsr200_server a second port for channel 2.', 'Use to watch two bands at once, e.g. 40 m on HF1 and 20 m on HF2.'],
 };
+// Two receivers only where the program can take a second stream
+const comboKeys = () => Object.keys(COMBOS).filter((m) => m !== 'dual' || K.dual_streams === 'true' || K.dsp_mode === 'dual');
 const TABS = [['vhf', 'VHF', '66–250'], ['hf1', 'HF1', '0–66'], ['hf2', 'HF2', '0–66'], ['both', 'HF1+2', 'Combine'], ['rx', 'Receiver', 'Info']];
 const TABNAME = { vhf: 'VHF', hf1: 'HF1', hf2: 'HF2', both: 'HF1+2', rx: 'Receiver' };
 const SUPPLY = { off: 'no supply', '12v': '+12 V', rla4: 'RLA4' };
@@ -386,6 +394,7 @@ const ch = (tab) => (tab === 'hf2' ? '2' : '1');
 function useSummary() {
   const t = rxTab();
   if (t === 'both') {
+    if (K.dsp_mode === 'dual') return 'CH1 ' + mhz(K.frequency, 3) + ' · CH2 ' + (K.input2 === 'ch1' ? 'CH1 input' : 'HF2') + ' ' + mhz(K.frequency2, 3);
     if (K.dsp_mode === 'diversity') return 'Diversity · ' + num(K.div_phase, 0).toFixed(1) + '° · HF2 ' + fmtBal(bal()) + ' dB' + (K.level ? ' · ' + num(K.level, 0).toFixed(1) + ' dBFS' : '');
     return COMBOS[K.dsp_mode][0] + ' · ' + (K.input1 === 'vhf' ? 'VHF' : 'HF1');
   }
@@ -465,12 +474,33 @@ function padPos() {
 function bothTab() {
   const mode = K.dsp_mode || 'parallel', cc = COMBOS[mode] || COMBOS.parallel;
   const h = '<span class="cap">How the two ADCs work together</span><div class="combos">'
-    + Object.keys(COMBOS).map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" aria-pressed="' + (mode === m) + '" data-act="combo" data-v="' + m + '" style="height:34px">' + COMBOS[m][0] + '</button>').join('') + '</div>'
+    + comboKeys().map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" aria-pressed="' + (mode === m) + '" data-act="combo" data-v="' + m + '" style="height:34px">' + COMBOS[m][0] + '</button>').join('') + '</div>'
     + '<div class="card combo-text"><b>' + cc[2] + '</b><span>' + cc[3] + '</span><i>' + cc[4] + '</i></div>';
+  if (mode === 'dual') return ui.view === 'strip' ? [h, dualCol('1'), dualCol('2')] : [h, '<div class="grid2 dual">' + dualCol('1') + dualCol('2') + '</div>'];
   if (mode !== 'diversity') return [h];
   const dv = diversity();
   // window: one column in this order; strip: three columns (modes | meter and buttons | pad)
   return ui.view === 'strip' ? [h, dv[0] + dv[2], dv[1]] : [h + dv[0], dv[1], dv[2]];
+}
+
+// One receiver of "Two receivers": input, frequency, supply, direction, ATT, level
+function dualCol(c) {
+  const a = K['ant' + c] || 'off', att = num(K['gain' + c], 0), f = c === '1' ? K.frequency : K.frequency2;
+  const lvRaw = c === '1' ? K.level : K.level2, lv = lvRaw === '' || lvRaw === undefined ? null : num(lvRaw, null);
+  const inputs = c === '1' ? [['input1', 'hf1', 'HF1'], ['input1', 'vhf', 'VHF']] : [['input2', 'hf2', 'HF2'], ['input2', 'ch1', 'CH1 input']];
+  const client = c === '1' ? K.client : K.client2;
+  let h = '<div class="card dualcol"><div class="between"><b>CH' + c + '</b><span class="mono" style="font-size:15px;color:var(--acc)">' + mhz(f, 4) + '</span></div>';
+  if (has('listen2')) h += '<span class="note">' + (client ? 'tuned by ' + esc(client) + (c === '2' ? ' on port ' + esc((K.listen2 || '').split(':').pop()) : '') : (c === '2' ? 'connect an rtl_tcp program to port ' + esc((K.listen2 || '').split(':').pop()) : 'no client')) + '</span>';
+  h += '<div class="seg" style="grid-template-columns:1fr 1fr">' + inputs.map(([k, v, l]) => '<button class="ctl' + ((K[k] || (c === '1' ? 'hf1' : 'hf2')) === v ? ' on' : '') + '" data-act="set" data-k="' + k + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>'
+    + '<div class="seg" style="grid-template-columns:repeat(3,1fr)">' + [['off', 'Off'], ['12v', '+12 V'], ['rla4', 'RLA4']].map(([v, l]) => '<button class="ctl' + (a === v ? ' on' : '') + '" aria-pressed="' + (a === v) + '" aria-label="CH' + c + ' supply ' + l + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
+  if (a === 'rla4') { const d = num(K['rla4_dir' + c], 0); h += '<div class="row"><span class="lbl">Direction</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.max(0, d - 15) + '" aria-label="CH' + c + ' turn 15 degrees left">‹</button><span class="mono" style="font-size:15px;color:var(--acc);width:44px;text-align:center">' + d.toFixed(0) + '°</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.min(180, d + 15) + '" aria-label="CH' + c + ' turn 15 degrees right">›</button></div>'; }
+  if (c === '1' && K.input1 === 'vhf') h += chk('vhf_preamp', 'VHF preamp +24 dB');
+  h += '<div class="col"><div class="between"><label for="datt' + c + '" class="cap">ATT</label><span class="mono" id="dattv' + c + '">' + signed(att) + ' dB</span></div>'
+    + '<input id="datt' + c + '" class="ctl" type="range" min="-28" max="7" step="1" value="' + att + '" data-range="gain' + c + '" data-label="dattv' + c + '"></div>';
+  const w = lv === null ? 0 : Math.max(0, Math.min(100, (lv + 90) / 90 * 100));
+  h += '<div class="col" style="gap:4px"><div class="between"><span class="dim" style="font-size:12px">Level</span><span class="mono">' + (lv === null ? 'no stream' : lv.toFixed(1) + ' dBFS') + '</span></div><div class="meter"><div style="width:' + w.toFixed(1) + '%"></div></div></div>'
+    + (K['overload' + c] === 'true' ? '<span class="note bad">ADC ' + c + ' overload: more ATT</span>' : '');
+  return h + '</div>';
 }
 
 function meterHtml() {
@@ -552,7 +582,35 @@ function rxSettings() {
     + '<label class="check">Warn when the GPS correction is missing<input type="checkbox" data-pref="gpsWarn" ' + (ui.gpsWarn ? 'checked' : '') + '></label>'
     + '<label class="check">Look for a new version on GitHub (once a day, never installs)<input type="checkbox" data-pref="updateCheck" ' + (ui.updateCheck ? 'checked' : '') + '></label></div>';
   h += '<div class="card"><span class="cap">Connection</span><div class="drow" style="border:0;padding:0"><span>Link</span><span>' + (K.link === 'lan' ? 'LAN ' + esc(K.address) : 'USB 3') + '</span></div>'
-    + '<span class="note">USB or LAN is chosen when ' + esc(hostTitle()) + ' opens the receiver (device arguments or rsr200.conf).</span></div>';
+    + '<span class="note">USB or LAN is chosen when ' + esc(hostTitle()) + ' opens the receiver: for LAN put <span class="mono">lan=192.168.1.10</span> (the RSR200\'s address) in its section of rsr200.conf, or in the device arguments. LAN carries about 110 MB/s: up to 15.6 MSps with 24 bit, more with 16 bit.</span></div>';
+  return h;
+}
+
+const fmtDur = (sec) => { const t = Math.round(num(sec, 0)), hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = t % 60; return (hh ? hh + ':' + String(mm).padStart(2, '0') : String(mm)) + ':' + String(ss).padStart(2, '0'); };
+const fmtBytes = (b) => { const n = num(b, 0); return n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'; };
+function recChip() {
+  if (!has('record')) return '';
+  if (K.record === 'true') return '<button class="chip rec on" data-act="tabRec" title="Recording: ' + esc((K.record_file || '').replace('|', ', ')) + '">● REC ' + fmtDur(K.record_seconds) + '</button>';
+  if (K.record_start) return '<button class="chip rec" data-act="tabRec" title="Scheduled recording">REC at ' + esc(K.record_start) + '</button>';
+  return '';
+}
+function rxRecord() {
+  const on = K.record === 'true', dual = K.dsp_mode === 'dual';
+  let h = '<div class="card"><div class="between"><span class="cap">IQ recording</span>' + (on ? '<span class="chip rec on">● REC</span>' : '') + '</div>'
+    + '<div class="grid2"><button class="btn big ' + (on ? '' : 'primary ') + 'ctl" data-act="set" data-k="record" data-v="' + (on ? 'false' : 'true') + '">' + (on ? 'Stop recording' : 'Start recording') + '</button>'
+    + '<div class="col" style="gap:2px;justify-content:center"><span class="mono" style="font-size:16px">' + fmtDur(K.record_seconds) + '</span><span class="dim" style="font-size:12px">' + fmtBytes(K.record_bytes) + '</span></div></div>';
+  if (K.record_file) h += K.record_file.split('|').map((f) => '<div class="drow" style="border:0;padding:0"><span>File</span><span class="mono" style="font-size:11px;word-break:break-all">' + esc(f) + '</span></div>').join('');
+  if (K.record_error) h += '<span class="note bad">' + esc(K.record_error) + '</span>';
+  h += '<span class="note">WAV, 16-bit I/Q at the receiver rate (' + msps(K.rate_actual || K.sample_rate) + ', about ' + (num(K.rate_actual || K.sample_rate, 0) * 4 * (K.record_channels === 'both' && dual ? 2 : 1) * 3600 / 1e9).toFixed(0) + ' GB an hour). Names like HDSDR\'s (RSR200_&lt;date&gt;_&lt;time&gt;Z_&lt;kHz&gt;kHz_RF.wav), so HDSDR, SDR# and others show the frequency.</span></div>';
+  h += '<div class="card"><span class="cap">What to record</span><div class="seg" style="grid-template-columns:repeat(3,1fr)">'
+    + [['1', 'CH1'], ['2', 'CH2'], ['both', 'Both']].map(([v, l]) => '<button class="ctl' + ((K.record_channels || '1') === v ? ' on' : '') + '" data-act="set" data-k="record_channels" data-v="' + v + '"' + (v !== '1' && !dual ? ' title="CH2 needs Two receivers (HF1+2 tab)"' : '') + '>' + l + '</button>').join('') + '</div>'
+    + (dual ? '' : '<span class="note">CH2 and Both record channel 2 only with Two receivers (HF1+2 tab); otherwise the delivered channel is recorded.</span>')
+    + '<div class="row ctl"><label for="rdir" style="font-size:12px;flex-shrink:0">Folder</label><input id="rdir" type="text" value="' + esc(K.record_dir || '') + '" style="flex-grow:1" data-enter="recDir"' + (on ? ' disabled' : '') + '><button class="small" data-act="recDir"' + (on ? ' disabled' : '') + '>Set</button></div></div>';
+  h += '<div class="card"><span class="cap">Schedule</span>'
+    + '<div class="row ctl"><label for="rstart" style="font-size:12px;flex-grow:1">Start at (local time)</label><input id="rstart" type="text" placeholder="HH:MM or YYYY-MM-DD HH:MM" value="' + esc(K.record_start || '') + '" style="width:150px" data-enter="recPlan"></div>'
+    + '<div class="row ctl"><label for="rmin" style="font-size:12px;flex-grow:1">Length</label><input id="rmin" type="text" value="' + esc(K.record_minutes || '0') + '" style="width:60px" data-enter="recPlan"><span class="dim" style="font-size:12px">min (0 = until stopped)</span></div>'
+    + '<div class="row"><button class="small ctl" data-act="recPlan">Set</button><button class="small ctl" data-act="recClear"' + (K.record_start ? '' : ' disabled') + '>Clear schedule</button></div>'
+    + '<span class="note">' + (K.record_start ? 'Starts at ' + esc(K.record_start) + (num(K.record_minutes, 0) > 0 ? ' for ' + num(K.record_minutes, 0) + ' min' : '') + '. rsr200_server must keep running; it starts the receiver itself if no program is connected.' : 'Length also ends a recording started by hand.') + '</span></div>';
   return h;
 }
 
@@ -621,9 +679,10 @@ function rxDiag() {
 }
 
 function receiverTab() {
-  const subs = [['status', 'Status'], ['settings', 'Settings'], ['profiles', 'Profiles'], ['diag', 'Diagnostics']];
-  const body = { status: rxStatus, settings: rxSettings, profiles: rxProfiles, diag: rxDiag }[ui.sub]();
-  return '<div class="subtabs wide" role="tablist">' + subs.map(([v, l]) => '<button role="tab" class="' + (ui.sub === v ? 'on' : '') + '" aria-selected="' + (ui.sub === v) + '" data-act="sub" data-v="' + v + '">' + l + '</button>').join('') + '</div>'
+  const subs = [['status', 'Status'], ['settings', 'Settings'], ['profiles', 'Profiles']].concat(has('record') ? [['rec', 'Record']] : [], [['diag', 'Diagnostics']]);
+  if (!subs.some(([v]) => v === ui.sub)) ui.sub = 'status';
+  const body = { status: rxStatus, settings: rxSettings, profiles: rxProfiles, rec: rxRecord, diag: rxDiag }[ui.sub]();
+  return '<div class="subtabs wide" role="tablist" style="grid-template-columns:repeat(' + subs.length + ',minmax(0,1fr))">' + subs.map(([v, l]) => '<button role="tab" class="' + (ui.sub === v ? 'on' : '') + '" aria-selected="' + (ui.sub === v) + '" data-act="sub" data-v="' + v + '">' + l + '</button>').join('') + '</div>'
     + '<div class="scroll wide" id="scroll">' + body + '</div>';
 }
 
@@ -641,7 +700,7 @@ function headButtons(stripMode) {
 
 function windowView() {
   let h = '<div class="app window ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span><div class="title"><b>RSR200</b><span class="sub">' + esc(linkLabel()) + '</span></div>'
-    + headButtons(false)
+    + recChip() + headButtons(false)
     + '<button class="icon" data-act="expand" aria-label="' + (ui.expanded ? 'Collapse to one line' : 'Expand') + '">' + (ui.expanded ? I.up : I.down) + '</button></div>';
   if (!ui.expanded) return h + '<div class="summary">' + esc(summary()) + '</div>' + alertsHtml() + '</div>';
   h += '<div class="banner ' + conn + '"><b>' + esc(statusTitle()) + '</b><span>' + esc(statusText()) + '</span></div>' + alertsHtml()
@@ -663,8 +722,13 @@ function compactRow() {
     if (rxTab() !== t && conn !== 'offline') h += '<button class="btn primary ctl" data-act="use" data-v="' + t + '">Switch to ' + TABNAME[t] + '</button>';
   } else if (t === 'both') {
     const mode = K.dsp_mode || 'parallel';
-    h += '<div class="row" style="gap:2px">' + Object.keys(COMBOS).map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" data-act="combo" data-v="' + m + '" title="' + COMBOS[m][2] + '">' + COMBOS[m][1] + '</button>').join('') + '</div>';
-    if (mode === 'diversity') {
+    h += '<div class="row" style="gap:2px">' + comboKeys().map((m) => '<button class="pill ctl' + (mode === m ? ' on' : '') + '" data-act="combo" data-v="' + m + '" title="' + COMBOS[m][2] + '">' + COMBOS[m][1] + '</button>').join('') + '</div>';
+    if (mode === 'dual') {
+      for (const c of ['1', '2']) {
+        const g = num(K['gain' + c], 0);
+        h += '<div class="row"><span class="lbl">CH' + c + ' ' + mhz(c === '1' ? K.frequency : K.frequency2, 3) + '</span><button class="step ctl" data-act="set" data-k="gain' + c + '" data-v="' + Math.max(-28, g - 1) + '" aria-label="CH' + c + ' attenuator minus 1 dB">−</button><span class="mono" style="width:52px;text-align:center">' + signed(g) + ' dB</span><button class="step ctl" data-act="set" data-k="gain' + c + '" data-v="' + Math.min(7, g + 1) + '" aria-label="CH' + c + ' attenuator plus 1 dB">+</button></div>';
+      }
+    } else if (mode === 'diversity') {
       const lv = K.level === '' || K.level === undefined ? null : num(K.level, 0);
       h += '<div class="row"><span class="lbl">Phase</span><button class="step ctl" data-act="phase" data-v="-1">−</button><span class="mono" style="width:60px;text-align:center">' + num(K.div_phase, 0).toFixed(1) + '°</span><button class="step ctl" data-act="phase" data-v="1">+</button></div>'
         + '<div class="row"><span class="lbl">HF2</span><button class="step ctl" data-act="bal" data-v="-0.5">−</button><span class="mono" style="width:64px;text-align:center">' + fmtBal(bal()) + ' dB</span><button class="step ctl" data-act="bal" data-v="0.5">+</button></div>'
@@ -683,7 +747,7 @@ function stripView() {
   let h = '<div class="app strip ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span><b>RSR200</b><span class="sub" style="max-width:260px">' + esc(linkLabel()) + '</span>'
     + '<span class="strip-head">' + esc(ui.level === 0 ? summary() : statusTitle()) + '</span>'
     + (worst ? '<button class="chip alert-chip ' + worst.lvl + '" data-act="' + (worst.link ? 'openUrl' : 'none') + '" data-v="' + esc(worst.link || '') + '" title="' + esc(al.map((x) => x.title + ': ' + x.text).join('\n')) + '">' + esc(worst.title) + (al.length > 1 ? ' +' + (al.length - 1) : '') + '</button>' : '')
-    + ov(1) + ov(2)
+    + recChip() + ov(1) + ov(2)
     + profileBar('row')
     + '<div class="lvls" role="group" aria-label="Strip size">' + [[0, 'One line', 'M5 12h14'], [1, 'Compact', 'M5 9h14M5 15h14'], [2, 'Full', 'M5 6h14M5 12h14M5 18h14']].map(([n, a, d]) => '<button class="' + (ui.level === n ? 'on' : '') + '" data-act="level" data-v="' + n + '" aria-label="' + a + '" aria-pressed="' + (ui.level === n) + '" title="' + a + '">' + icon('<path d="' + d + '"/>') + '</button>').join('') + '</div>'
     + headButtons(true) + '</div>';
@@ -728,6 +792,7 @@ function useTab(t) {
 function setCombo(m) {
   if (m === 'separate') set({ antenna: 'HF2' });
   else if (m === 'diversity') set({ input2: 'hf2', dsp_mode: 'diversity' });
+  else if (m === 'dual') set({ input2: 'hf2', dsp_mode: 'dual' });
   else set({ input2: 'ch1', dsp_mode: m });
 }
 function profileName(i) { return (K.profiles || '').split('|')[i]; }
@@ -752,7 +817,7 @@ function onClick(e) {
 function doAct(act, v, i, el) {
   const d = doc();
   const a = d.activeElement;
-  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet|tempSet|bandOk)$/.test(act)) a.blur();
+  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet|tempSet|bandOk|recDir|recPlan)$/.test(act)) a.blur();
   switch (act) {
     case 'tab':
       ui.tab = v;
@@ -762,6 +827,14 @@ function doAct(act, v, i, el) {
     case 'sub': ui.sub = v; editing = null; confirmDel = null; break;
     case 'set': set({ [el.dataset.k]: v }); break;
     case 'combo': setCombo(v); break;
+    case 'tabRec': ui.tab = 'rx'; ui.sub = 'rec'; if (ui.view === 'strip' && ui.level < 2) ui.level = 2; break;
+    case 'recDir': { const f = d.getElementById('rdir'); set({ record_dir: f ? f.value.trim() : '' }); break; }
+    case 'recPlan': {
+      const a = d.getElementById('rstart'), m = d.getElementById('rmin');
+      set({ record_minutes: String(m ? m.value : '0').trim().replace(',', '.') || '0' }, (ok) => { if (ok) set({ record_start: a ? a.value.trim() : '' }); });
+      break;
+    }
+    case 'recClear': set({ record_start: '' }); break;
     case 'goal': ui.goal = v; break;
     case 'phase': sendMix(num(K.div_phase, 0) + Number(v), bal()); break;
     case 'bal': sendMix(num(K.div_phase, 0), Math.max(-20, Math.min(18, bal() + Number(v)))); break;

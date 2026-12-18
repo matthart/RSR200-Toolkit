@@ -77,7 +77,8 @@ the sections below.
 | Sample rates | ADC clock / 2, 4, 8, 16, 32, 64. At the default 125 MHz that is 62.5, 31.25, 15.625, 7.8125, 3.90625 and 1.953125 MSps. With the `auto_clock` setting the ADC clock moves to reach the rate asked for |
 | Gain | one element `ATT`, -28 to +7 dB in 1 dB steps (the RSR200's attenuator, 0 dB = attenuator value 7). It sets the channel you listen to: channel 2 for HF2, else channel 1. `gain1`/`gain2` set each channel |
 | Sample width | 24 bit up to about 33 MSps, 16 bit above it (setting `bits`) |
-| Stream formats | CF32 and CS16, one RX channel |
+| Stream formats | CF32 and CS16. One RX channel, or two with `dsp_mode=dual` (two receivers: SoapySDR channels 0 and 1) |
+| Connection | USB 3, or LAN with `lan=<ip>` (see [LAN](#lan)) |
 | Sensors | `temperature`, `gps_correction`, `overload`, `overload1`, `overload2`, `auto_att_active`, `lost_packets`, `dropped_packets` |
 
 Settings (in OnAir: **Radio settings**, in this order):
@@ -91,7 +92,7 @@ Settings (in OnAir: **Radio settings**, in this order):
 | `rla4_dir1` | CH1 RLA4 direction | 0 - 180 (degrees) | Direction of an RLA4 on channel 1's input, in 15 degree steps in the program menus (any value works in a device string). Reaches the antenna after about 0.1 s |
 | `gain1` | CH1 ATT | -28 - 7 (dB) | ATT of channel 1 |
 | `input2` | CH2 input | ch1 / hf2 | Channel 2 on channel 1's signal (default) or on HF2 |
-| `dsp_mode` | CH2 ADC combining | parallel / serial_lower / serial_upper / diversity / separate | Par, SerL, SerU, Div of the RSR200 panel; separate = channel 2 alone |
+| `dsp_mode` | CH2 ADC combining | parallel / serial_lower / serial_upper / diversity / separate / dual | Par, SerL, SerU, Div of the RSR200 panel; separate = channel 2 alone; dual = [two receivers](#two-receivers) |
 | `div_magnitude` | CH2 diversity magnitude | 0.000 - 8.000 | Diversity: channel 2 is multiplied by this before it is added (1.000 = unchanged) |
 | `div_phase` | CH2 diversity phase | -180.00 - 180.00 (degrees) | Diversity: phase of channel 2 |
 | `ant2` | CH2 antenna | off / 12v / rla4 | Control unit 2, always on HF2 |
@@ -113,6 +114,38 @@ Programs that show no driver settings (FoxSDR) can take all of these from a
 
 The SoapySDR "antenna" (HF1, VHF, HF2) is a shortcut: HF1 and VHF set `input1`
 and leave CH2 alone mode; HF2 sets `input2=hf2` and `dsp_mode=separate`.
+
+### Two receivers
+
+With `dsp_mode=dual` each ADC is a receiver of its own: channel 1 on HF1 or
+VHF, channel 2 on HF2 (or on channel 1's input with `input2=ch1`), each with
+its own ATT, antenna supply, RLA4 direction and frequency. The program gets two
+streams:
+
+* **SDRangel** (and other programs that open two SoapySDR channels): a stream
+  with channels 0 and 1 switches to two receivers by itself, and channel 1
+  takes HF2. Each channel has its own frequency and `ATT`.
+* **rsr200_server**: the second port (main port + 1, so 1235) serves channel 2
+  to a second rtl_tcp program; connecting to it switches to two receivers.
+* OnAir and SDR++ take one stream; they keep using the other modes.
+
+Both channels run at the same sample rate. In the control panel, the HF1+2 tab
+shows **Two receivers** (only when the program can take the second stream) with
+CH1 and CH2 side by side.
+
+### LAN
+
+The RSR200's LAN port (TCP 55557, one client at a time) works instead of USB:
+add `lan=192.168.1.10` (the RSR200's address; `lan=on` means that default
+address, `lan=<ip>:<port>` another port) to the device string or to the
+program's section of the [settings file](#settings-file). No FTDI DLL is
+needed then. The RSR200 takes its address by DHCP during about 5 s after power
+on, else it keeps its stored one (default 192.168.1.10).
+
+Gigabit Ethernet carries about 110 MB/s, so LAN reaches 15.6 MSps with 24-bit
+samples or 31 MSps with 16 bit (`bits=auto` picks 16 bit from 15.6 MSps on);
+faster rates need USB. The panel shows USB or LAN and the address. Tested
+against a simulated RSR200 only so far; UDP (port 55558) is not used.
 
 ### Antenna diversity
 
@@ -619,6 +652,21 @@ What it does:
   [settings file](#settings-file). Without `input1` the input follows the
   frequency (HF1 below 66 MHz, else VHF), until a control tool picks an input
   or diversity (`auto_input=true` on the control port switches it back on).
+* `port2=<port>`: the second port for channel 2 of [two receivers](#two-receivers)
+  (default: main port + 1, `off` = none). A client there switches the RSR200
+  to `dsp_mode=dual`; the main port then carries channel 1. Both run at the
+  main client's rate (the second one is resampled to its own rate if it asks
+  for another).
+* **IQ recording** of what the RSR200 delivers (before resampling and the 8-bit
+  conversion) as 16-bit stereo WAV at the receiver's rate, named like HDSDR's
+  files (`RSR200_20261218_064500Z_7074kHz_RF.wav`, channel 2
+  `RSR200-CH2_...`), so HDSDR, SDR# and others read the frequency. Start and
+  stop it in the panel (Receiver > Record) or schedule it: `record_start=HH:MM`
+  or `YYYY-MM-DD HH:MM` (local time) and `record_minutes=<n>`. Files go to
+  `record_dir` (default `C:\radio\RSR200\recordings`, next to `config`); a
+  new file starts at 2 GiB and when the frequency or rate changes. With
+  nothing connected, a scheduled recording starts the receiver itself.
+  `record_channels=1|2|both`.
 * Control port: `control_port=<port>` (default 55590, `off` = none),
   `control_address=<address>` (default 127.0.0.1; `0.0.0.0` lets other
   computers in, without a password), `panel_dir=<folder>` with the panel's web
@@ -734,6 +782,7 @@ Files:
 * `src/RSR200Protocol.hpp`: packet layout, commands, replies, sample layouts
 * `src/Receiver.cpp`: the receiver control and IQ buffering, shared by SoapySDR and SDR++
 * `src/UsbTransport.cpp`: FTDI D3XX, loaded at run time (`src/FTD3XXLoader.*`)
+* `src/LanTransport.cpp`: the LAN port (TCP), its blocks handed on as USB-shaped packets
 * `src/SoapyRSR200.cpp`: the SoapySDR device (a thin layer over `Receiver`)
 * `sdrpp/rsr200_source/`: the SDR++ source module, `sdrpp/build-sdrpp-module.ps1` builds it
 * `src/Registration.cpp`: device search and registration as `rsr200`

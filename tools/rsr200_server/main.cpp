@@ -570,8 +570,9 @@ void servePort(Receiver &rx, Shared &shared, Clients &clients, socket_t listener
         ::setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&yes), sizeof(yes));
         if (ch == 1 && !rx.dual()) {
             try {
+                rx.writeSetting("input2", "hf2"); // its own antenna; the panel can put it on CH1's input
                 rx.writeSetting("dsp_mode", "dual");
-                logLine("CH2: two receivers (dsp_mode=dual): the main port gets channel 1, this one channel 2");
+                logLine("CH2: two receivers (dsp_mode=dual): the main port gets channel 1 (HF1/VHF), this one channel 2 (HF2)");
             } catch (const std::exception &e) {
                 logLine("ERROR: %s", e.what());
             }

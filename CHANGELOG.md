@@ -14,6 +14,17 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
 * **Band profiles:** a profile can have a frequency range (`band = 3.5-3.8`);
   tuning the program into it loads the profile by itself while the panel is in
   control (`profile_band`, `profile_bands`, `band_auto`, `band_profile`).
+* **Two receivers** (`dsp_mode=dual`): channel 1 (HF1/VHF) and channel 2
+  (HF2) each with its own frequency, ATT, supply and direction, as two streams:
+  SoapySDR channels 0 and 1 (SDRangel), or `rsr200_server`'s second port
+  (`port2`, default main port + 1). The panel's HF1+2 tab shows CH1 and CH2
+  side by side with a level meter each.
+* **LAN** connection: `lan=<ip>[:port]` uses the RSR200's TCP port 55557
+  instead of USB (driver and `rsr200_server`; not yet in the SDR++ module).
+  Tested against a simulated RSR200 only.
+* **IQ recording** in `rsr200_server`: 16-bit WAV with HDSDR-style names, by
+  hand or scheduled (start time and length), channel 1, 2 or both; panel
+  Receiver > Record and a REC chip in the head (`record*` keys).
 * **Warnings** in the panel: the head turns amber, then red, when the receiver
   gets warm or hot (65 / 75 °C, adjustable), and amber when GPS control is on
   but the GPS correction is missing. **Update check:** the panel asks GitHub

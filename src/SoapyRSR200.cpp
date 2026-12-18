@@ -170,7 +170,8 @@ SoapySDR::Stream *SoapyRSR200::setupStream(const int direction, const std::strin
     if (ch.size() > 2 || ch[0] > 1 || (ch.size() == 2 && (ch[1] > 1 || ch[1] == ch[0])))
         throw std::runtime_error("RSR200: channels 0 and 1");
     if (std::find(ch.begin(), ch.end(), size_t(1)) != ch.end() && !_rx.dual()) {
-        SoapySDR::log(SOAPY_SDR_INFO, "RSR200: stream with channel 1: two receivers (dsp_mode=dual)");
+        SoapySDR::log(SOAPY_SDR_INFO, "RSR200: stream with channel 1: two receivers (dsp_mode=dual), channel 1 on HF2");
+        _rx.writeSetting("input2", "hf2");
         _rx.writeSetting("dsp_mode", "dual");
     }
     _streamChannels = ch;
