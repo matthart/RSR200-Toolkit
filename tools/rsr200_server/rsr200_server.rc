@@ -1,8 +1,9 @@
-// Icon and version of rsr200_server.exe: the same antenna icon as the panel app.
+// Icon and version of rsr200_server.exe: antenna over a server (blue), so it
+// differs from the panel app (orange antenna). Drawn in rsr200_server.svg.
 // Explorer and the console window show the first icon in the file.
 #include <winver.h>
 
-1 ICON "../rsr200_control/rsr200_control.ico"
+1 ICON "rsr200_server.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1,2,0,0
