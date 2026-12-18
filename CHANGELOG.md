@@ -6,7 +6,7 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
 ## 1.2.0 - 2026-12-17
 
 * **New names:** `rsr200_tcp.exe` is now `rsr200_server.exe` (its own section in
-  `rsr200.conf` is `[rsr200_server]`), and the panel app is `RSR200_control.exe`
+  `rsr200.conf` is `[rsr200_server]`), and the panel app is `rsr200_control.exe`
   (desktop shortcut "RSR200 Control"). The RSR200 folder has a layout:
   `C:\radio\RSR200\bin`, `config` and `modules` (build-all's `Root`). build-all
   moves an old single folder such as `C:\radio\RSR200_CONFIG` once by itself
@@ -52,7 +52,7 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   a new **Control** choice in its menu (This program / External panel). With
   External panel the menu follows the panel and keeps its values for the next
   start.
-* `rsr200_server.exe` and `RSR200_control.exe` have an antenna icon.
+* `rsr200_server.exe` and `rsr200_control.exe` have an antenna icon.
 * `rsr200_server` is a hub: next to the rtl_tcp client, any number of control
   tools connect to its **control port** (127.0.0.1:55590) and change antenna,
   antenna power, RLA4 direction, diversity, ATT and VHF preamp while the stream

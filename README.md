@@ -60,11 +60,11 @@ Ready-built files for Windows x64 are on the
 | `rsr200_sdrangel.dll` | SDRangel (SoapySDR 0.8-3, MSVC) | `<SDRangel folder>\lib\SoapySDR\modules0.8-3` |
 | `rsr200_foxsdr.dll` | FoxSDR (MSVC, FoxSDR's SoapySDR ABI) | a folder that FoxSDR gets in `SOAPY_SDR_PLUGIN_PATH` from a starter, see [FoxSDR](#foxsdr) |
 | `rsr200_sdrpp.dll` | SDR++ | `<SDR++ folder>\modules`, then add it in SDR++ (see below) |
-| `RSR200_control.exe` | the [control panel](#control-panel) app, for every program | `C:\radio\RSR200\bin` |
+| `rsr200_control.exe` | the [control panel](#control-panel) app, for every program | `C:\radio\RSR200\bin` |
 | `rsr200_server.exe` | welle.io and other rtl_tcp programs | `C:\radio\RSR200\bin`, see [rtl_tcp server](#rtl_tcp-server-for-eg-welleio) |
 | `rsr200.conf.example` | the [settings file](#settings-file) to start from | rename to `rsr200.conf` |
 
-All of them except `RSR200_control.exe` also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
+All of them except `rsr200_control.exe` also need FTDI's 64-bit `FTD3XXWU.dll`, which is not included (see
 [Install for OnAir](#install-for-onair), step 1). To build them yourself, see
 the sections below.
 
@@ -196,7 +196,7 @@ shows the panel but cannot pin it. The panel reconnects by itself when the
 program restarts the stream, and the app waits for the receiver if it starts
 first.
 
-**The panel app** (`tools/rsr200_control`, `RSR200_control.exe` on Windows) is a
+**The panel app** (`tools/rsr200_control`, `rsr200_control.exe` on Windows) is a
 small window without browser frame that shows the same page through the
 system's web view: WebView2 on Windows 10/11 (built in), WebKitGTK on Linux.
 It remembers where its window was. Build it on Windows with
@@ -259,7 +259,7 @@ there, one program after the other, and prints a summary at the end:
 
    | Folder | What is in it |
    |---|---|
-   | `C:\radio\RSR200\bin` | `FTD3XXWU.dll`, `rsr200_server.exe`, `RSR200_control.exe`, `start-welle-io.cmd`, `start-foxsdr.cmd` |
+   | `C:\radio\RSR200\bin` | `FTD3XXWU.dll`, `rsr200_server.exe`, `rsr200_control.exe`, `start-welle-io.cmd`, `start-foxsdr.cmd` |
    | `C:\radio\RSR200\config` | the [settings file](#settings-file) `rsr200.conf` |
    | `C:\radio\RSR200\modules` | the FoxSDR driver, one folder per SoapySDR ABI (`0.9`) |
 

@@ -1,6 +1,6 @@
 # Builds and installs the RSR200 driver for every program you use, in one go:
 # OnAir-SDR (MSYS2 UCRT64), SDRangel, FoxSDR and SDR++ (Visual Studio), and
-# rsr200_server.exe, the rtl_tcp server for welle.io, and RSR200_control.exe, the
+# rsr200_server.exe, the rtl_tcp server for welle.io, and rsr200_control.exe, the
 # control panel (into <Root>\bin, see below).
 #
 # The folders come from build-all.json next to this script (copy
@@ -41,7 +41,7 @@ function Get-Setting([string]$name, [string]$default = "") {
 function Wanted([string]$name) { return ($Only.Count -eq 0) -or ($Only -contains $name) }
 
 # One folder for everything of the RSR200 that is not inside a program's folder:
-#   <Root>\bin      rsr200_server.exe, RSR200_control.exe, FTD3XXWU.dll, start-*.cmd
+#   <Root>\bin      rsr200_server.exe, rsr200_control.exe, FTD3XXWU.dll, start-*.cmd
 #   <Root>\config   rsr200.conf
 #   <Root>\modules  the FoxSDR driver, one folder per SoapySDR ABI
 # Up to now that was one flat folder ("Settings", e.g. C:\radio\RSR200_CONFIG):
@@ -172,7 +172,7 @@ if (Wanted "server") {
     }
 }
 
-# --- the control panel app (for every program): RSR200_control.exe + desktop shortcut ---
+# --- the control panel app (for every program): rsr200_control.exe + desktop shortcut ---
 if (Wanted "control") {
     Run-Step "control" {
         & (Join-Path $root "tools\rsr200_control\build-rsr200-control.ps1") -Install $bin

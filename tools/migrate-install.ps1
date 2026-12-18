@@ -1,7 +1,7 @@
 # Moves an install from the old single folder (e.g. C:\radio\RSR200_CONFIG,
 # used up to 1.2.0's development) to the new layout under -Rsr200Root:
 #
-#   <Root>\bin      rsr200_server.exe, RSR200_control.exe, FTD3XXWU.dll, start-*.cmd
+#   <Root>\bin      rsr200_server.exe, rsr200_control.exe, FTD3XXWU.dll, start-*.cmd
 #   <Root>\config   rsr200.conf (and its backups)
 #   <Root>\modules  SoapySDR modules for FoxSDR, one folder per ABI (0.9, 0.8 ...)
 #

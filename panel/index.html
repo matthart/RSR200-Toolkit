@@ -173,14 +173,14 @@ const logLines = [];
 const hist = { temp: [], gps: [], level: [] }; // samples every 10 s, last 30 min
 const counters = { ov1: 0, ov2: 0, aaOn: 0, aaAll: 0, pps: null, lastPackets: null, lastAt: 0 };
 const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'status', goal: 'cancel', onTop: false, stripWidth: 1100,
-  tempWarm: 65, tempHot: 75, gpsWarn: true, updateCheck: true }, loadPrefs());
+  tempWarm: 65, tempHot: 75, gpsWarn: true, ovWarn: true, updateCheck: true }, loadPrefs());
 ui.tab = null;           // set from the receiver on connect
 let bandEdit = null, bandText = '';
 let lastRxTab = null, editing = null, renameText = '', newName = '', confirmDel = null, pad = null, sweep = null;
 
 function loadPrefs() { try { return JSON.parse(localStorage.getItem('rsr200-control') || '{}'); } catch (e) { return {}; } }
 function savePrefs() { try { localStorage.setItem('rsr200-control', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal, onTop: ui.onTop, stripWidth: ui.stripWidth,
-  tempWarm: ui.tempWarm, tempHot: ui.tempHot, gpsWarn: ui.gpsWarn, updateCheck: ui.updateCheck })); } catch (e) {} }
+  tempWarm: ui.tempWarm, tempHot: ui.tempHot, gpsWarn: ui.gpsWarn, ovWarn: ui.ovWarn, updateCheck: ui.updateCheck })); } catch (e) {} }
 
 // ---------------------------------------------------------------- connection
 function wsUrl() {
@@ -235,6 +235,7 @@ function onLine(line) {
     if (key === 'control') conn = val === 'external' ? 'external' : 'host';
     if (key === 'overload1' && val === 'true' && old !== 'true') counters.ov1++;
     if (key === 'overload2' && val === 'true' && old !== 'true') counters.ov2++;
+    if ((key === 'overload1' || key === 'overload2') && val === 'true') ovSeen(key.slice(-1));
     scheduleRender();
   } else if (line.startsWith('RSR200 ')) {
     const m = /host=(\S+)/.exec(line), v = /version=(\S+)/.exec(line);
@@ -350,8 +351,20 @@ function alerts() {
   if (!gpsBad) gpsBadSince = 0; else if (!gpsBadSince) gpsBadSince = Date.now();
   if (ui.gpsWarn && gpsBad && Date.now() - gpsBadSince > 60000)
     out.push({ lvl: 'warm', title: 'No GPS clock correction', text: 'The receiver gets no valid GPS value (−4096 Hz): check the GPS antenna. The clock runs free, so frequencies can be off by a few Hz.' });
+  if (ui.ovWarn) {
+    const now = Date.now(), ch = [1, 2].filter((c) => K['overload' + c] === 'true' || now - ovAt[c] < 5000);
+    if (ch.length) out.push({ lvl: 'hot', title: 'ADC overload ' + ch.map((c) => 'CH' + c).join(' + '), text: 'The signal is too strong for the ADC, which distorts everything on the band: lower the ATT' + (K.vhf_preamp === 'true' ? ', switch off the VHF preamp' : '') + ', or turn on the auto attenuator (Receiver > Settings).' });
+  }
   if (update) out.push({ lvl: 'info', title: 'RSR200 ' + update.version + ' available', text: 'You run ' + update.current + '.', link: update.url });
   return out;
+}
+// ADC overload: the warning stays 5 s after the last overload report, so a
+// short one is still seen.
+const ovAt = { 1: 0, 2: 0 };
+let ovTimer = 0;
+function ovSeen(c) {
+  ovAt[c] = Date.now();
+  clearTimeout(ovTimer); ovTimer = setTimeout(scheduleRender, 5100);
 }
 function alertLevel() {
   const a = alerts();
@@ -540,7 +553,7 @@ function stats() {
   const list = [
     ['Temperature', temp, ''], ['GPS', gps, K.gps_locked === 'true' ? 'good' : 'warn'],
     ['ADC clock', num(K.adc_clock, 0).toFixed(1) + ' MHz', ''], ['Sample rate', msps(K.rate_actual || K.sample_rate), ''],
-    ['Tuned (from ' + hostTitle() + ')', mhz(K.frequency), ''], ['Overload', ov || 'none', ov ? 'bad' : ''],
+    ['Centre frequency (from ' + hostTitle() + ')', mhz(K.frequency), ''], ['Overload', ov || 'none', ov ? 'bad' : ''],
     ['Auto ATT', aa, K.auto_att_active === 'true' ? 'warn' : ''], ['Packets / lost', group(K.packets) + ' / ' + group(K.packets_lost), num(K.packets_lost, 0) > 0 ? 'warn' : ''],
     ['Program', hostTitle() + (tcp ? ', ' + K.listen : ' (SoapySDR)'), ''],
   ];
@@ -579,6 +592,7 @@ function rxSettings() {
   h += '<div class="card"><span class="cap">Warnings (this panel)</span>'
     + '<div class="row"><label for="twarm" style="font-size:12px;flex-grow:1">Temperature amber from</label><input id="twarm" type="text" value="' + ui.tempWarm + '" style="width:56px" data-enter="tempSet"><span class="dim" style="font-size:12px">°C</span></div>'
     + '<div class="row"><label for="thot" style="font-size:12px;flex-grow:1">Temperature red from</label><input id="thot" type="text" value="' + ui.tempHot + '" style="width:56px" data-enter="tempSet"><span class="dim" style="font-size:12px">°C</span><button class="small" data-act="tempSet">Set</button></div>'
+    + '<label class="check">Warn on ADC overload<input type="checkbox" data-pref="ovWarn" ' + (ui.ovWarn ? 'checked' : '') + '></label>'
     + '<label class="check">Warn when the GPS correction is missing<input type="checkbox" data-pref="gpsWarn" ' + (ui.gpsWarn ? 'checked' : '') + '></label>'
     + '<label class="check">Look for a new version on GitHub (once a day, never installs)<input type="checkbox" data-pref="updateCheck" ' + (ui.updateCheck ? 'checked' : '') + '></label></div>';
   h += '<div class="card"><span class="cap">Connection</span><div class="drow" style="border:0;padding:0"><span>Link</span><span>' + (K.link === 'lan' ? 'LAN ' + esc(K.address) : 'USB 3') + '</span></div>'
@@ -765,6 +779,9 @@ function render() {
   const d = doc(), root = d.getElementById('root');
   if (!root) return;
   if (pad && pad.dragging) return; // keep the pad under the pointer; render after the drag
+  // Never replace the page between press and release: the click would land on
+  // a button that is gone, and the first click would seem to do nothing.
+  if (pressing) { renderAfterPress = true; return; }
   const a = d.activeElement;
   const focusId = a && a.id && (a.tagName === 'INPUT' || a.tagName === 'SELECT') ? a.id : null;
   if (focusId && a.tagName === 'INPUT' && a.type === 'text') return; // do not overwrite what is being typed
@@ -957,7 +974,18 @@ function padFromEvent(e) {
   if (now - padSendAt > 120) { padSendAt = now; sendMix(pad.phase, pad.bal); }
   else padSendTimer = setTimeout(() => { padSendAt = Date.now(); if (pad) sendMix(pad.phase, pad.bal); }, 130);
 }
+let pressing = false, renderAfterPress = false, pressTimer = 0;
+function pressEnd() {
+  if (!pressing) return;
+  pressing = false;
+  // after the click that follows this release
+  if (renderAfterPress) { renderAfterPress = false; setTimeout(scheduleRender, 0); }
+}
 function onPointerDown(e) {
+  if (e.button === 0 && !(e.target.closest && e.target.closest('input[type=range],select'))) {
+    pressing = true;
+    clearTimeout(pressTimer); pressTimer = setTimeout(pressEnd, 1500); // released outside the window
+  }
   const el = e.target.closest('[data-pad]');
   if (!el || locked()) return;
   pad = { dragging: true, rect: el.getBoundingClientRect(), phase: 0, bal: 0 };
@@ -967,6 +995,7 @@ function onPointerDown(e) {
 }
 function onPointerMove(e) { if (pad && pad.dragging) padFromEvent(e); }
 function onPointerUp() {
+  pressEnd();
   if (!pad) return;
   const p = pad; clearTimeout(padSendTimer); sendMix(p.phase, p.bal);
   setTimeout(() => { if (pad === p) { pad = null; render(); } }, 400);

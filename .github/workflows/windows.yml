@@ -20,7 +20,7 @@ jobs:
           name: rsr200_onair-windows-x64-soapy0.8
           path: out/rsr200_onair.dll
   panel:
-    # RSR200_control.exe, the control panel app, with Visual Studio (as build-rsr200-control.ps1)
+    # rsr200_control.exe, the control panel app, with Visual Studio (as build-rsr200-control.ps1)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,4 +29,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rsr200_control-windows-x64
-          path: build-panel/Release/RSR200_control.exe
+          path: build-panel/Release/rsr200_control.exe
