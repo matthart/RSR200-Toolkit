@@ -1,12 +1,12 @@
-// Tests rsr200_tcp against a simulated RSR200: header, commands and the
+// Tests rsr200_server against a simulated RSR200: header, commands and the
 // 8-bit stream, as an rtl_tcp client (welle.io) sees them. Runs on any OS.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
-#define main rsr200_tcp_main
-#include "../tools/rsr200_tcp/main.cpp"
+#define main rsr200_server_main
+#include "../tools/rsr200_server/main.cpp"
 #undef main
 
 #include "FakeRSR200.hpp"
@@ -147,7 +147,7 @@ static void testControlPort(int cport)
     socket_t a = connectTo(cport), b = connectTo(cport);
     CHECK(a != BAD_SOCKET && b != BAD_SOCKET);
     std::string greet = readUntil(a, "RSR200 ");
-    CHECK(greet.compare(0, 27, "RSR200 1 host=rsr200_tcp ve") == 0);
+    CHECK(greet.compare(0, 30, "RSR200 1 host=rsr200_server ve") == 0);
     std::string seen;
     CHECK(readUntil(a, "state serial=", &seen) == "state serial=0023" || seen.find("state serial=") != std::string::npos);
     CHECK(!readUntil(b, "RSR200 ").empty());
@@ -245,7 +245,7 @@ static void testControlProfiles()
 {
     const char *path = "test_rsr200_profiles.conf";
     FILE *f = std::fopen(path, "wb");
-    std::fputs("# keep me\n[profile Day]\nant1 = off\nrla4_dir1 = 10\n\n[rsr200_tcp]\nprofile = Day\n", f);
+    std::fputs("# keep me\n[profile Day]\nant1 = off\nrla4_dir1 = 10\n\n[rsr200_server]\nprofile = Day\n", f);
     std::fclose(f);
     static std::mutex m;
     static Args st;
@@ -260,7 +260,7 @@ static void testControlProfiles()
         return "";
     };
     h.configPath = path;
-    h.section = "rsr200_tcp";
+    h.section = "rsr200_server";
     h.profileKeys = {"ant1", "rla4_dir1"};
     h.loadedProfile = "Day";
     ControlServer server(h, nullptr);
@@ -309,7 +309,7 @@ static void testControlProfiles()
     std::string text;
     readConfigText(path, text);
     CHECK(text.find("# keep me") == 0);
-    ConfigFile cfg = loadConfig(path, "rsr200_tcp");
+    ConfigFile cfg = loadConfig(path, "rsr200_server");
     CHECK(cfg.loadedProfile == "Evening DX" && cfg.values["rla4_dir1"] == "90" && cfg.values["ant1"] == "off");
     CHECK(cfg.profileValues["evening dx"].count("gain1") == 0); // only the host's profile keys
     std::remove(path);
@@ -322,11 +322,11 @@ int main()
     const int port = 41234;
     std::thread server([&]() {
         std::string p = std::to_string(port);
-        char a0[] = "rsr200_tcp", a1[] = "-p", a3[] = "config=none", a4[] = "control_port=41235";
+        char a0[] = "rsr200_server", a1[] = "-p", a3[] = "config=none", a4[] = "control_port=41235";
         std::vector<char> a2(p.begin(), p.end());
         a2.push_back(0);
         char *argv[] = {a0, a1, a2.data(), a3, a4, nullptr};
-        rsr200_tcp_main(5, argv);
+        rsr200_server_main(5, argv);
     });
     server.detach();
 

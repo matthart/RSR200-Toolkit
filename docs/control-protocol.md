@@ -6,7 +6,7 @@ it. Two programs offer it, with the same protocol, so a tool works with both:
 
 | Host | When | `host=` |
 |---|---|---|
-| `rsr200_tcp` (rtl_tcp server, Windows and Linux) | always on, unless `control_port=off` | `rsr200_tcp` |
+| `rsr200_server` (rtl_tcp server, Windows and Linux) | always on, unless `control_port=off` | `rsr200_server` |
 | the SoapySDR driver inside OnAir, SDRangel, FoxSDR... | while the receiver is open, unless `control_port=off` | the program, e.g. `onair` |
 
 Only one program can hold the RSR200 at a time, so both listen on the same
@@ -36,7 +36,7 @@ The code is `src/ControlServer.hpp/.cpp`, without SoapySDR, for both hosts.
 ## Lines from the server
 
 ```
-RSR200 1 host=rsr200_tcp version=1.2.0     greeting, once, first line
+RSR200 1 host=rsr200_server version=1.2.0     greeting, once, first line
 state <key>=<value>                        a value; after the greeting all of them,
                                            later each change, to every client
 ok                                         the last command worked
@@ -77,7 +77,7 @@ host program is in charge (the driver's "Control" setting is "This
 program", key `control=host`; "External panel" is `control=external`): every `set`
 is refused with `error control=host`, and a panel should grey out its controls
 but keep showing the values. `control` itself is read-only for clients; only
-the host program switches it. `rsr200_tcp` is always `external`: it has no
+the host program switches it. `rsr200_server` is always `external`: it has no
 controls of its own.
 
 ## Keys
@@ -127,7 +127,7 @@ Read-only:
 | `overload`, `overload1`, `overload2` | `true` while an ADC overloads |
 | `auto_att_active` | `true` while the automatic attenuator is active |
 
-Host-specific keys, `rsr200_tcp`:
+Host-specific keys, `rsr200_server`:
 
 | Key | Meaning |
 |---|---|
@@ -138,7 +138,7 @@ Host-specific keys, `rsr200_tcp`:
 | `clients` | number of rtl_tcp clients, `0` or `1` |
 | `listen` | address:port of the rtl_tcp server, e.g. `127.0.0.1:1234` |
 | `rate_requested` | Hz the rtl_tcp client asked for, empty without a client |
-| `resampling` | `true` when `rsr200_tcp` resamples to `rate_requested` |
+| `resampling` | `true` when `rsr200_server` resamples to `rate_requested` |
 | `client_gain` | dB of tuner gain the client set, empty without one |
 
 ### Profiles
@@ -164,7 +164,7 @@ host's profile keys: for the receiver `input1`, `input2`, `dsp_mode`,
 `div_magnitude`, `div_phase`, `ant1`, `ant2`, `rla4_dir1`, `rla4_dir2`,
 `gain1`, `gain2`, `vhf_preamp`, `auto_att_hold`, `auto_att`, `gps_control`,
 `iq_swap` (not the ADC clock or sample width, which follow the program's sample
-rate); `rsr200_tcp` adds `auto_input` and `digital_gain`. Saving rewrites
+rate); `rsr200_server` adds `auto_input` and `digital_gain`. Saving rewrites
 only that profile's section; comments and the rest of the file stay.
 
 A tool should ignore keys it does not know: later versions add keys, and the
@@ -174,7 +174,7 @@ greeting's number goes up only for changes that break existing tools.
 
 ```
 $ ncat 127.0.0.1 55590
-RSR200 1 host=rsr200_tcp version=1.2.0
+RSR200 1 host=rsr200_server version=1.2.0
 state address=
 state ant1=off
 state antenna=VHF

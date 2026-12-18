@@ -104,11 +104,11 @@ static void testConfigFile()
     {
         const char *path = "test_rsr200_section.conf";
         FILE *f = std::fopen(path, "wb");
-        std::fputs("ftdi_dll = x\n[welle-io]\ninput1 = vhf\n[rsr200_tcp]\ninput1 = hf1\n", f);
+        std::fputs("ftdi_dll = x\n[welle-io]\ninput1 = vhf\n[rsr200_server]\ninput1 = hf1\n", f);
         std::fclose(f);
         ConfigFile w = loadConfig(path, "welle-io");
         CHECK(w.found && w.values["input1"] == "vhf" && w.values["ftdi_dll"] == "x");
-        ConfigFile t = loadConfig(path, "RSR200_TCP.exe");
+        ConfigFile t = loadConfig(path, "RSR200_SERVER.exe");
         CHECK(t.values["input1"] == "hf1");
 #ifdef _WIN32
         _putenv_s("RSR200_SECTION", "welle-io");
@@ -137,13 +137,13 @@ static void testProfiles()
         "rla4_dir1 = 45   ; north-east\n"
         "gain1 = 0\n"
         "\n"
-        "[rsr200_tcp]\n"
+        "[rsr200_server]\n"
         "profile = evening dx\n"
         "gain1 = 3\n"
         "\n"
         "[Profile VHF]\n"
         "input1 = vhf\n";
-    ConfigFile c = parseConfig(text, "rsr200_tcp");
+    ConfigFile c = parseConfig(text, "rsr200_server");
     CHECK(c.profiles.size() == 2 && c.profiles[0] == "Evening DX" && c.profiles[1] == "VHF");
     CHECK(c.startupProfile == "evening dx" && c.loadedProfile == "Evening DX");
     // common lines, then the profile, then the program section
@@ -158,28 +158,28 @@ static void testProfiles()
 
     // Save over an existing profile: only its section changes, comments stay
     std::string t2 = setProfileSection(text, "evening DX", {{"ant1", "off"}, {"gain2", "-3"}});
-    ConfigFile c2 = parseConfig(t2, "rsr200_tcp");
+    ConfigFile c2 = parseConfig(t2, "rsr200_server");
     CHECK(c2.profiles.size() == 2 && c2.profiles[0] == "evening DX");
     CHECK(c2.values["ant1"] == "off" && c2.values["gain2"] == "-3" && c2.values.count("rla4_dir1") == 0);
-    CHECK(t2.find("# my evening setup") != std::string::npos && t2.find("[rsr200_tcp]\ngain1") == std::string::npos);
+    CHECK(t2.find("# my evening setup") != std::string::npos && t2.find("[rsr200_server]\ngain1") == std::string::npos);
     CHECK(t2.find("gain1 = 3") != std::string::npos);
     // A new one goes at the end
     std::string t3 = setProfileSection(text, "Night", {{"ant1", "rla4"}});
     CHECK(parseConfig(t3, "x").profiles.size() == 3 && t3.substr(t3.size() - 28) == "[profile Night]\nant1 = rla4\n");
     // Rename: section and "profile =" lines
     std::string t4 = renameProfileSection(text, "EVENING dx", "Grey line");
-    ConfigFile c4 = parseConfig(t4, "rsr200_tcp");
+    ConfigFile c4 = parseConfig(t4, "rsr200_server");
     CHECK(c4.profiles[0] == "Grey line" && c4.loadedProfile == "Grey line" && c4.values["rla4_dir1"] == "45");
     // Delete: the section and the line that picks it
     std::string t5 = removeProfileSection(text, "evening dx");
-    ConfigFile c5 = parseConfig(t5, "rsr200_tcp");
+    ConfigFile c5 = parseConfig(t5, "rsr200_server");
     CHECK(c5.profiles.size() == 1 && c5.startupProfile.empty() && c5.values["ant1"] == "rla4" && c5.warnings.empty());
     CHECK(t5.find("# my evening setup") != std::string::npos);
     // Startup profile per program section
     std::string t6 = setSectionKey(text, "onair", "profile", "VHF");
     CHECK(parseConfig(t6, "onair").values["input1"] == "vhf");
-    std::string t7 = setSectionKey(t6, "rsr200_tcp", "profile", "");
-    CHECK(parseConfig(t7, "rsr200_tcp").loadedProfile.empty() && parseConfig(t7, "rsr200_tcp").values["gain1"] == "3");
+    std::string t7 = setSectionKey(t6, "rsr200_server", "profile", "");
+    CHECK(parseConfig(t7, "rsr200_server").loadedProfile.empty() && parseConfig(t7, "rsr200_server").values["gain1"] == "3");
     // CRLF files stay CRLF
     std::string crlf = setProfileSection("a = 1\r\n", "P", {{"b", "2"}});
     CHECK(crlf == "a = 1\r\n\r\n[profile P]\r\nb = 2\r\n");

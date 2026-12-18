@@ -1,6 +1,6 @@
 // Control port for external tools (the RSR200 control panel, scripts): a small
 // TCP server that lets them read and change the receiver's settings while a
-// program streams from it. rsr200_tcp and the SoapySDR driver host the same
+// program streams from it. rsr200_server and the SoapySDR driver host the same
 // class, so a tool works with both. Protocol: docs/control-protocol.md.
 //
 // On the same port: raw text lines (telnet, scripts), and HTTP for browsers:
@@ -32,7 +32,7 @@ constexpr int CONTROL_DEFAULT_PORT = 55590;
 class ControlServer {
 public:
     struct Host {
-        std::string name;                   // greeting host=..., e.g. "rsr200_tcp", "onair"
+        std::string name;                   // greeting host=..., e.g. "rsr200_server", "onair"
         std::function<Args()> state;        // every key with its current value, "control" included
         // Applies one key; returns "" on success, else the reason it was refused.
         std::function<std::string(const std::string &key, const std::string &value)> set;

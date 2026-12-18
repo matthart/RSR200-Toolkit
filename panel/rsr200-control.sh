@@ -2,7 +2,7 @@
 # Opens the RSR200 control panel in its own small window (Chromium, Chrome,
 # Edge or Brave in app mode). The pin button in the panel keeps it on top of
 # other windows.
-#   rsr200-panel.sh [port]        (default port 55590)
+#   rsr200-control.sh [port]        (default port 55590)
 PORT="${1:-55590}"
 URL="http://127.0.0.1:${PORT}/"
 for b in chromium chromium-browser google-chrome google-chrome-stable microsoft-edge microsoft-edge-stable brave-browser; do

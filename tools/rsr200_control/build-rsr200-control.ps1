@@ -1,5 +1,5 @@
-# Builds rsr200_panel.exe, the RSR200 control panel in a window of its own,
-# with Visual Studio, installs it and puts an "RSR200 panel" shortcut on the
+# Builds RSR200_control.exe, the RSR200 control panel in a window of its own,
+# with Visual Studio, installs it and puts an "RSR200 Control" shortcut on the
 # desktop.
 #
 # Needs: Visual Studio 2022 or its Build Tools with the C++ workload, CMake,
@@ -7,7 +7,7 @@
 # SDK headers from NuGet). The WebView2 runtime is part of Windows 10 and 11.
 #
 # Usage (PowerShell, in this folder):
-#   powershell -ExecutionPolicy Bypass -File .\build-rsr200-panel.ps1 -Install C:\radio\RSR200_CONFIG [-NoShortcut]
+#   powershell -ExecutionPolicy Bypass -File .\build-rsr200-control.ps1 -Install C:\radio\RSR200_CONFIG [-NoShortcut]
 param(
     [string]$Install = "",
     [switch]$NoShortcut
@@ -17,17 +17,17 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $build = Join-Path $here "work\build"
 if (Test-Path $build) { Remove-Item -Recurse -Force $build }
 
-Write-Host "== rsr200_panel (MSVC)"
+Write-Host "== rsr200_control (MSVC)"
 cmake -S $here -B $build -A x64
 if ($LASTEXITCODE -ne 0) { throw "configure failed" }
 cmake --build $build --config Release
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
-$exe = Join-Path $build "Release\rsr200_panel.exe"
-if (-not (Test-Path $exe)) { throw "rsr200_panel.exe not found in $build\Release" }
+$exe = Join-Path $build "Release\RSR200_control.exe"
+if (-not (Test-Path $exe)) { throw "RSR200_control.exe not found in $build\Release" }
 $out = Join-Path $here "out"
 if (-not (Test-Path $out)) { [void][System.IO.Directory]::CreateDirectory($out) }
 Copy-Item $exe $out -Force
-Write-Host "Built $out\rsr200_panel.exe"
+Write-Host "Built $out\RSR200_control.exe"
 
 if ($Install -ne "") {
     if (-not (Test-Path $Install)) { [void][System.IO.Directory]::CreateDirectory($Install) }
@@ -35,8 +35,8 @@ if ($Install -ne "") {
     Write-Host "Copied to $Install"
     if (-not $NoShortcut) {
         try {
-            $target = Join-Path $Install "rsr200_panel.exe"
-            $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "RSR200 panel.lnk"
+            $target = Join-Path $Install "RSR200_control.exe"
+            $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "RSR200 Control.lnk"
             $sh = New-Object -ComObject WScript.Shell
             $sc = $sh.CreateShortcut($lnk)
             $sc.TargetPath = $target

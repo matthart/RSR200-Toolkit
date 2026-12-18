@@ -1,4 +1,4 @@
-// rsr200_tcp: serves the RSR200 as an rtl_tcp server, so that programs with an
+// rsr200_server: serves the RSR200 as an rtl_tcp server, so that programs with an
 // rtl_tcp input (welle.io, and many others) can use it without a driver of their own.
 //
 // rtl_tcp protocol: on connect the server sends 12 bytes, "RTL0", the tuner
@@ -6,10 +6,10 @@
 // interleaved unsigned 8-bit I/Q (128 = zero). The client sends 5-byte commands:
 // one command byte and a 32-bit big-endian parameter.
 //
-// Usage: rsr200_tcp [-a address] [-p port] [key=value ...]
+// Usage: rsr200_server [-a address] [-p port] [key=value ...]
 //   key=value: the same device arguments and settings as the SoapySDR driver
 //   (README), e.g. ant1=rla4 vhf_preamp=true ftdi_dll=C:\RSR200\FTD3XXWU.dll.
-//   The settings file rsr200.conf is read too: the section [rsr200_tcp], or
+//   The settings file rsr200.conf is read too: the section [rsr200_server], or
 //   [name] with section=name (one per client program).
 //
 // Hub: next to the rtl_tcp client, any number of control tools (the RSR200
@@ -109,8 +109,8 @@ struct Options {
 void usage()
 {
     std::fprintf(stderr,
-                 "rsr200_tcp %s: the Reuter RSR200 as an rtl_tcp server\n"
-                 "Usage: rsr200_tcp [-a address] [-p port] [key=value ...]\n"
+                 "rsr200_server %s: the Reuter RSR200 as an rtl_tcp server\n"
+                 "Usage: rsr200_server [-a address] [-p port] [key=value ...]\n"
                  "  -a  address to listen on (default 127.0.0.1; 0.0.0.0 = all)\n"
                  "  -p  port (default 1234)\n"
                  "  key=value: device arguments and settings as in the SoapyRSR200 README,\n"
@@ -119,7 +119,7 @@ void usage()
                  "  control_port=<port> for the control panel (default 55590, off = none),\n"
                  "  control_address=<address> (default 127.0.0.1), panel_dir=<folder> with\n"
                  "  the panel's web files (default: the built-in page).\n"
-                 "  section=<name> reads [name] of rsr200.conf (default [rsr200_tcp]),\n"
+                 "  section=<name> reads [name] of rsr200.conf (default [rsr200_server]),\n"
                  "  so each rtl_tcp program can have its own settings.\n"
                  "  config=<file> names the settings file (default: RSR200_CONFIG).\n",
                  RSR200_VERSION);
@@ -345,12 +345,12 @@ private:
     Shared &_shared;
 };
 
-// The control port's view of rsr200_tcp: the receiver's keys plus
+// The control port's view of rsr200_server: the receiver's keys plus
 // auto_input, digital_gain and client.
 ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &cfg)
 {
     ControlServer::Host h;
-    h.name = "rsr200_tcp";
+    h.name = "rsr200_server";
     h.configPath = cfg.path;
     h.section = cfg.section;
     h.loadedProfile = cfg.loadedProfile;
@@ -359,7 +359,7 @@ ControlServer::Host controlHost(Receiver &rx, Shared &shared, const ConfigFile &
     h.profileKeys.push_back("digital_gain");
     h.state = [&rx, &shared]() {
         Args s = receiverControlState(rx);
-        s["control"] = "external"; // rsr200_tcp has no GUI of its own: the panel is in charge
+        s["control"] = "external"; // rsr200_server has no GUI of its own: the panel is in charge
         s["auto_input"] = shared.autoInput ? "true" : "false";
         char b[32];
         std::snprintf(b, sizeof(b), "%.1f", shared.digitalGainDb.load());
@@ -411,10 +411,10 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
-    logLine("rsr200_tcp %s", RSR200_VERSION);
+    logLine("rsr200_server %s", RSR200_VERSION);
 
     // section=<name>: one section per rtl_tcp client, e.g. [welle-io] on VHF and
-    // [rsr200_tcp] (the default, the exe's name) for the others.
+    // [rsr200_server] (the default, the exe's name) for the others.
     ConfigFile cfg = loadConfig(configPath(argOf(opt.args, "config")), argOf(opt.args, "section"));
     std::string added;
     Args args = mergeConfig(opt.args, cfg, added);

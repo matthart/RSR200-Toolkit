@@ -5,18 +5,25 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
 
 ## 1.2.0 - 2026-12-17
 
+* **New names:** `rsr200_tcp.exe` is now `rsr200_server.exe` (its own section in
+  `rsr200.conf` is `[rsr200_server]`), and the panel app is `RSR200_control.exe`
+  (desktop shortcut "RSR200 Control"). The RSR200 folder has a layout:
+  `C:\radio\RSR200\bin`, `config` and `modules` (build-all's `Root`). build-all
+  moves an old single folder such as `C:\radio\RSR200_CONFIG` once by itself
+  (`tools/migrate-install.ps1`). `-Only` names are now `server` and `control`.
+
 * **Control panel** (`panel/index.html`): a window or a strip next to the
   program for antenna, supply, RLA4 direction, ATT, the five combining modes
   with plain explanations, diversity mixing (drag pad, level meter, Find
   null / peak), and a Receiver tab (status and log, settings, profiles,
-  diagnostics). Built into the driver and `rsr200_tcp` (served at
+  diagnostics). Built into the driver and `rsr200_server` (served at
   http://127.0.0.1:55590/), stay on top with the pin button (Chrome/Edge),
-  launchers `rsr200-panel.cmd` and `rsr200-panel.sh`. The profile selection
+  launchers `rsr200-control.cmd` and `rsr200-control.sh`. The profile selection
   sits at the bottom; the window follows its content's height.
-* **Panel app** `rsr200_panel` (`tools/rsr200_panel`): the panel in a window of
+* **Panel app** `rsr200_control` (`tools/rsr200_control`): the panel in a window of
   its own, without a browser (WebView2 on Windows, WebKitGTK on Linux), with
   real stay on top, remembered position, and a desktop shortcut from
-  `build-rsr200-panel.ps1` / `build-all` (step `panel`).
+  `build-rsr200-control.ps1` / `build-all` (step `panel`).
 * The **SoapySDR driver** opens the control port too, with profiles from the
   settings file it read, and passes its log to the panel. New first setting
   `control` (This program / External panel): with External panel the
@@ -26,8 +33,8 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   a new **Control** choice in its menu (This program / External panel). With
   External panel the menu follows the panel and keeps its values for the next
   start.
-* `rsr200_tcp.exe` and `rsr200_panel.exe` have an antenna icon.
-* `rsr200_tcp` is a hub: next to the rtl_tcp client, any number of control
+* `rsr200_server.exe` and `RSR200_control.exe` have an antenna icon.
+* `rsr200_server` is a hub: next to the rtl_tcp client, any number of control
   tools connect to its **control port** (127.0.0.1:55590) and change antenna,
   antenna power, RLA4 direction, diversity, ATT and VHF preamp while the stream
   runs. Text lines over TCP for scripts; HTTP on the same port serves the
@@ -35,8 +42,8 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   carries the same lines. Protocol: `docs/control-protocol.md`; the code
   (`src/ControlServer.cpp`) is shared with the driver.
   New settings: `control_port`, `control_address`, `panel_dir`.
-* `rsr200_tcp` runs on **Linux** with FTDI's D3XX for Linux (`libftd3xx.so`,
-  loaded at run time): `tools/rsr200_tcp/build-linux.sh`, udev rule
+* `rsr200_server` runs on **Linux** with FTDI's D3XX for Linux (`libftd3xx.so`,
+  loaded at run time): `tools/rsr200_server/build-linux.sh`, udev rule
   `60-rsr200.rules`. The SoapySDR driver uses the same USB code. Not yet tried
   on a real RSR200 under Linux.
 * What the server window shows is on the control port too: `log` lines and
@@ -48,13 +55,13 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   program's own lines). The control port lists, loads, saves, renames and
   deletes them (`profiles`, `profile`, `profile_dirty`, `profile_startup`,
   `profile_save`, `profile_rename`, `profile_delete`); saving rewrites only
-  that section. In `rsr200_tcp` now; the driver gets it with its control port.
+  that section. In `rsr200_server` now; the driver gets it with its control port.
   A program's own section now always wins over `[*]` lines, wherever they are.
 * New sensors `level` (power of the delivered I/Q in dBFS), `packets`,
   `gps_locked`, `decimation`, `channels`; new setting `auto_att_hold` (µs).
 * Writable over the control port too: `adc_clock`, `auto_clock`,
   `gps_control`, `bits`, `iq_swap`.
-* Once a control tool picks the input or diversity, `rsr200_tcp` no longer
+* Once a control tool picks the input or diversity, `rsr200_server` no longer
   switches HF1/VHF by frequency (`auto_input=true` turns that back on).
 
 ## 1.1.1 - 2026-12-16

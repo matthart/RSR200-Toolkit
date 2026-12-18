@@ -1,8 +1,8 @@
-// Icon and version of rsr200_tcp.exe: the same antenna icon as the panel app.
+// Icon and version of rsr200_server.exe: the same antenna icon as the panel app.
 // Explorer and the console window show the first icon in the file.
 #include <winver.h>
 
-1 ICON "../rsr200_panel/rsr200_panel.ico"
+1 ICON "../rsr200_control/rsr200_control.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1,2,0,0
@@ -18,7 +18,7 @@ BEGIN
       VALUE "ProductName", "SoapyRSR200"
       VALUE "FileVersion", "1.2.0"
       VALUE "ProductVersion", "1.2.0"
-      VALUE "OriginalFilename", "rsr200_tcp.exe"
+      VALUE "OriginalFilename", "rsr200_server.exe"
       VALUE "LegalCopyright", "GPL-3.0-or-later"
     END
   END

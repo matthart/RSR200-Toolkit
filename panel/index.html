@@ -7,7 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E %3Crect x='2' y='2' width='60' height='60' rx='14' fill='%2315191f' stroke='%232b323c' stroke-width='2'/%3E %3Cg fill='none' stroke='%23f2a93b' stroke-linecap='round' stroke-linejoin='round'%3E %3Cpath d='M24.2 14.2a11 11 0 0 0 0 15.6M39.8 14.2a11 11 0 0 1 0 15.6' stroke-width='3.5'/%3E %3Cpath d='M18.5 8.5a19 19 0 0 0 0 27M45.5 8.5a19 19 0 0 1 0 27' stroke-width='3.5' opacity='.55'/%3E %3Cpath d='M32 26v28M24 55l8-15 8 15' stroke-width='4'/%3E %3C/g%3E %3Ccircle cx='32' cy='22' r='4.5' fill='%23f2a93b'/%3E %3C/svg%3E">
 <!--
   RSR200 control panel: one page for both hosts, the SoapySDR driver (OnAir,
-  SDRangel, FoxSDR ...) and rsr200_tcp. It talks to the control port over the
+  SDRangel, FoxSDR ...) and rsr200_server. It talks to the control port over the
   WebSocket /ws of the page's own address; protocol: docs/control-protocol.md.
   No external files: the hosts serve it from memory.
   SPDX-License-Identifier: GPL-3.0-or-later
@@ -157,8 +157,8 @@ const ui = Object.assign({ view: 'window', level: 1, expanded: true, sub: 'statu
 ui.tab = null;           // set from the receiver on connect
 let lastRxTab = null, editing = null, renameText = '', newName = '', confirmDel = null, pad = null, sweep = null;
 
-function loadPrefs() { try { return JSON.parse(localStorage.getItem('rsr200-panel') || '{}'); } catch (e) { return {}; } }
-function savePrefs() { try { localStorage.setItem('rsr200-panel', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal, onTop: ui.onTop, stripWidth: ui.stripWidth })); } catch (e) {} }
+function loadPrefs() { try { return JSON.parse(localStorage.getItem('rsr200-control') || '{}'); } catch (e) { return {}; } }
+function savePrefs() { try { localStorage.setItem('rsr200-control', JSON.stringify({ view: ui.view, level: ui.level, expanded: ui.expanded, sub: ui.sub, goal: ui.goal, onTop: ui.onTop, stripWidth: ui.stripWidth })); } catch (e) {} }
 
 // ---------------------------------------------------------------- connection
 function wsUrl() {
@@ -270,7 +270,7 @@ const has = (k) => k in K;
 const locked = () => conn !== 'external';
 function hostTitle() {
   const n = hostName.toLowerCase();
-  return { onair: 'OnAir', sdrangel: 'SDRangel', cascade: 'FoxSDR', sdrpp: 'SDR++', rsr200_tcp: 'rsr200_tcp', soapysdrutil: 'SoapySDRUtil', 'welle-io': 'welle.io' }[n] || hostName || 'The program';
+  return { onair: 'OnAir', sdrangel: 'SDRangel', cascade: 'FoxSDR', sdrpp: 'SDR++', rsr200_server: 'rsr200_server', soapysdrutil: 'SoapySDRUtil', 'welle-io': 'welle.io' }[n] || hostName || 'The program';
 }
 function mhz(hz, digits) {
   const n = Number(hz); if (!hz || !isFinite(n)) return '–';
@@ -312,7 +312,7 @@ function statusTitle() { return { external: 'Panel in control', host: hostTitle(
 function statusText() {
   if (conn === 'external') return 'Changes reach the receiver at once.';
   if (conn === 'host') return 'Read-only. In ' + hostTitle() + "'s RSR200 settings set Control to External panel.";
-  return 'Start a stream with the RSR200 driver (OnAir, SDRangel, FoxSDR ...) or start rsr200_tcp. The panel connects by itself.';
+  return 'Start a stream with the RSR200 driver (OnAir, SDRangel, FoxSDR ...) or start rsr200_server. The panel connects by itself.';
 }
 const ch = (tab) => (tab === 'hf2' ? '2' : '1');
 function useSummary() {
@@ -464,7 +464,7 @@ function chk(key, label) { return '<label class="check ctl">' + label + '<input 
 function rxSettings() {
   const tcp = has('listen');
   let h = '<div class="card"><span class="cap">Clock</span>'
-    + '<div class="row ctl"><label for="clk" style="font-size:12px;flex-grow:1">ADC clock</label><input id="clk" type="text" value="' + esc(num(K.adc_clock, 0).toFixed(1)) + '" style="width:80px" data-enter="clockSet" ' + (tcp ? 'disabled title="rsr200_tcp sets the clock from the client\'s sample rate"' : '') + '><span class="dim" style="font-size:12px">MHz</span><button class="small" data-act="clockSet" ' + (tcp ? 'disabled' : '') + '>Set</button></div>'
+    + '<div class="row ctl"><label for="clk" style="font-size:12px;flex-grow:1">ADC clock</label><input id="clk" type="text" value="' + esc(num(K.adc_clock, 0).toFixed(1)) + '" style="width:80px" data-enter="clockSet" ' + (tcp ? 'disabled title="rsr200_server sets the clock from the client\'s sample rate"' : '') + '><span class="dim" style="font-size:12px">MHz</span><button class="small" data-act="clockSet" ' + (tcp ? 'disabled' : '') + '>Set</button></div>'
     + (tcp ? '' : chk('auto_clock', 'Exact sample rates (moves the clock)'))
     + chk('gps_control', 'Correct the clock from GPS') + '</div>'
     + '<div class="card"><span class="cap">Auto attenuator and data</span>'
@@ -475,7 +475,7 @@ function rxSettings() {
     + (tcp ? '' : '<div class="row ctl"><label for="bits" style="font-size:12px;flex-grow:1">Sample width</label><select id="bits" data-change="bits">' + [['auto', 'Auto'], ['16', '16 bit'], ['24', '24 bit']].map(([v, l]) => '<option value="' + v + '"' + (K.bits === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>')
     + chk('iq_swap', 'Swap I and Q (mirrors the spectrum)') + '</div>';
   if (tcp) {
-    h += '<div class="card"><span class="cap">rsr200_tcp</span>' + chk('auto_input', 'Pick HF1 / VHF by the client\'s frequency (66 MHz)')
+    h += '<div class="card"><span class="cap">rsr200_server</span>' + chk('auto_input', 'Pick HF1 / VHF by the client\'s frequency (66 MHz)')
       + '<div class="row ctl"><label for="dgain" style="font-size:12px;flex-grow:1">Digital gain (8-bit output)</label><input id="dgain" type="text" value="' + esc(K.digital_gain || '') + '" style="width:80px" data-enter="dgainSet"><span class="dim" style="font-size:12px">dB</span><button class="small" data-act="dgainSet">Set</button><button class="small" data-act="set" data-k="digital_gain" data-v="auto">Auto</button></div></div>';
   }
   h += '<div class="card"><span class="cap">Connection</span><div class="drow" style="border:0;padding:0"><span>Link</span><span>' + (K.link === 'lan' ? 'LAN ' + esc(K.address) : 'USB 3') + '</span></div>'
@@ -551,7 +551,7 @@ function tabBody() {
 
 function headButtons(stripMode) {
   return '<button class="icon" data-act="view" aria-label="' + (stripMode ? 'Switch to window layout' : 'Switch to strip layout') + '" title="' + (stripMode ? 'Window layout' : 'Strip layout') + '">' + (stripMode ? I.window : I.strip) + '</button>'
-    + '<button class="icon' + (pinned() ? ' on' : '') + '" data-act="pin" aria-pressed="' + pinned() + '" aria-label="Stay on top" title="' + (NATIVE || pipSupported() ? 'Stay on top of other windows' : 'Stay on top needs the RSR200 panel app, or Chrome or Edge 116+') + '">' + I.pin + '</button>';
+    + '<button class="icon' + (pinned() ? ' on' : '') + '" data-act="pin" aria-pressed="' + pinned() + '" aria-label="Stay on top" title="' + (NATIVE || pipSupported() ? 'Stay on top of other windows' : 'Stay on top needs the RSR200 Control app, or Chrome or Edge 116+') + '">' + I.pin + '</button>';
 }
 
 function windowView() {
@@ -827,7 +827,7 @@ async function findNull() {
 }
 
 // ---------------------------------------------------------------- native window
-// In the RSR200 panel app (tools/rsr200_panel) the page can size its window and
+// In the RSR200 Control app (tools/rsr200_control) the page can size its window and
 // keep it on top; in an Edge/Chrome app window or the pin window it resizes
 // itself. Either way the window follows the content, like a native panel.
 const NATIVE = typeof window.rsr200NativeResize === 'function';
@@ -873,7 +873,7 @@ async function togglePip() {
   if (NATIVE) { ui.onTop = !ui.onTop; window.rsr200NativeOnTop(ui.onTop); return; }
   if (pipWin) { pipWin.close(); return; }
   if (!pipSupported()) {
-    toast('Stay on top needs Chrome or Edge 116 or newer (or start the panel with the launcher, rsr200-panel).');
+    toast('Stay on top needs Chrome or Edge 116 or newer (or start the panel with the launcher, rsr200-control).');
     return;
   }
   try {

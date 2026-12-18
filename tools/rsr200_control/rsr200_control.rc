@@ -1,9 +1,9 @@
-// Icon and version of rsr200_panel.exe. ID 32512 (IDI_APPLICATION) is the one
+// Icon and version of RSR200_control.exe. ID 32512 (IDI_APPLICATION) is the one
 // the webview library loads for the window, so the title bar and the taskbar
 // show it too.
 #include <winver.h>
 
-32512 ICON "rsr200_panel.ico"
+32512 ICON "rsr200_control.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1,2,0,0
@@ -19,7 +19,7 @@ BEGIN
       VALUE "ProductName", "SoapyRSR200"
       VALUE "FileVersion", "1.2.0"
       VALUE "ProductVersion", "1.2.0"
-      VALUE "OriginalFilename", "rsr200_panel.exe"
+      VALUE "OriginalFilename", "RSR200_control.exe"
       VALUE "LegalCopyright", "GPL-3.0-or-later"
     END
   END

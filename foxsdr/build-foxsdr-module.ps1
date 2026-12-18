@@ -26,14 +26,19 @@
 # -FoxsdrExe:     the program start-foxsdr.cmd starts (default foxsdr-slint.exe,
 #                 else cascade.exe if that is missing).
 # -NoPluginPath:  only build; do not install the driver or write the starter.
-# -SettingsFolder: folder for the module (modules<ABI>) and rsr200.conf, e.g.
-#                 C:\radio\RSR200_CONFIG. Default: %LOCALAPPDATA%\SoapyRSR200 for the
-#                 module and %APPDATA%\SoapyRSR200\rsr200.conf.
+# -Rsr200Root:     the RSR200 folder, e.g. C:\radio\RSR200: the module goes to
+#                 <Root>\modules\<ABI>, start-foxsdr.cmd to <Root>\bin and the
+#                 settings file is <Root>\config\rsr200.conf.
+# -SettingsFolder: (older, one flat folder) folder for the module (modules<ABI>),
+#                 start-foxsdr.cmd and rsr200.conf. Default without both:
+#                 %LOCALAPPDATA%\SoapyRSR200 for the module and
+#                 %APPDATA%\SoapyRSR200\rsr200.conf.
 param(
     [string]$FoxsdrInstall = "$env:ProgramFiles\FoxSDR",
     [string]$SoapyRef = "",
     [string]$FtdiDll = "",
     [string]$SettingsFolder = "",
+    [string]$Rsr200Root = "",
     [string]$FoxsdrExe = "foxsdr-slint.exe",
     [switch]$NoPluginPath
 )
@@ -118,6 +123,12 @@ if (-not $NoPluginPath) {
     $base = $defaultRoot
     if ($SettingsFolder -ne "") { $base = $SettingsFolder }
     $mods = Join-Path $base "modules$abi"
+    $modsFromStarter = "%~dp0modules$abi"
+    if ($Rsr200Root -ne "") {
+        $base = Join-Path $Rsr200Root "bin"
+        $mods = Join-Path $Rsr200Root "modules\$abi"
+        $modsFromStarter = "%~dp0..\modules\$abi"
+    }
     if (-not (Test-Path $mods)) { [void][System.IO.Directory]::CreateDirectory($mods) }
     # The same driver under its old name would register "rsr200" twice.
     $old = Join-Path $mods "rsr200Support.dll"
@@ -133,7 +144,7 @@ if (-not $NoPluginPath) {
     if ($current) {
         $parts = @($current.Split(";") | Where-Object { $_ -ne "" })
         $ours = @($parts | Where-Object {
-            $_ -like "$defaultRoot\modules*" -or $_ -like "$base\modules*" -or (Test-Path (Join-Path $_ "rsr200_foxsdr.dll"))
+            $_ -like "$defaultRoot\modules*" -or $_ -like "$base\modules*" -or ($Rsr200Root -ne "" -and $_ -like "$Rsr200Root\modules*") -or (Test-Path (Join-Path $_ "rsr200_foxsdr.dll"))
         })
         foreach ($p in $ours) {
             if ($p -ne $mods) { Get-ChildItem $p -Filter "rsr200*.dll" -ErrorAction SilentlyContinue | Remove-Item -Force }
@@ -157,7 +168,7 @@ rem Starts FoxSDR with the RSR200 driver. Only FoxSDR (and what it starts) sees
 rem this SOAPY_SDR_PLUGIN_PATH; other SoapySDR programs are not affected.
 rem RSR200_SECTION: the driver reads [cascade] of rsr200.conf, whichever
 rem FoxSDR program (foxsdr-slint.exe, cascade.exe) loads it.
-set "SOAPY_SDR_PLUGIN_PATH=%~dp0modules$abi;%SOAPY_SDR_PLUGIN_PATH%"
+set "SOAPY_SDR_PLUGIN_PATH=$modsFromStarter;%SOAPY_SDR_PLUGIN_PATH%"
 set "RSR200_SECTION=cascade"
 start "" "$cascade" %*
 "@ | Set-Content -Encoding ASCII $starter
@@ -178,7 +189,9 @@ start "" "$cascade" %*
 }
 
 # A settings file to start from, because FoxSDR shows no driver settings.
-if ($SettingsFolder -ne "") {
+if ($Rsr200Root -ne "") {
+    & (Join-Path $root "tools\setup-settings.ps1") -Folder (Join-Path $Rsr200Root "config") -FtdiDll $FtdiDll
+} elseif ($SettingsFolder -ne "") {
     & (Join-Path $root "tools\setup-settings.ps1") -Folder $SettingsFolder -FtdiDll $FtdiDll
 } else {
     $confDir = Join-Path $env:APPDATA "SoapyRSR200"

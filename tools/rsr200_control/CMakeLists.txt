@@ -1,13 +1,13 @@
-# rsr200_panel: the RSR200 control panel in a window of its own (no browser).
+# rsr200_control: the RSR200 control panel in a window of its own (no browser).
 # Uses the system's web view through the webview library (MIT,
 # github.com/webview/webview), fetched at configure time:
 #   Windows: WebView2 (in Windows 10 and 11; the SDK headers come from NuGet)
 #   Linux:   GTK 3 + WebKitGTK 4.1 (apt install libgtk-3-dev libwebkit2gtk-4.1-dev)
 #
-#   cmake -S tools/rsr200_panel -B build-panel
+#   cmake -S tools/rsr200_control -B build-panel
 #   cmake --build build-panel --config Release
 cmake_minimum_required(VERSION 3.16)
-project(rsr200_panel LANGUAGES C CXX)
+project(rsr200_control LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,19 +42,22 @@ FetchContent_Declare(webview
 FetchContent_MakeAvailable(webview)
 
 if(WIN32)
-    add_executable(rsr200_panel WIN32 main.cpp rsr200_panel.rc) # rc: the antenna icon
+    add_executable(rsr200_control WIN32 main.cpp rsr200_control.rc) # rc: the antenna icon
 else()
-    add_executable(rsr200_panel main.cpp)
+    add_executable(rsr200_control main.cpp)
 endif()
-target_link_libraries(rsr200_panel PRIVATE webview::core)
+target_link_libraries(rsr200_control PRIVATE webview::core)
 if(WIN32)
-    target_link_libraries(rsr200_panel PRIVATE ws2_32 shell32)
+    set_target_properties(rsr200_control PROPERTIES OUTPUT_NAME "RSR200_control") # RSR200_control.exe
+endif()
+if(WIN32)
+    target_link_libraries(rsr200_control PRIVATE ws2_32 shell32)
     if(MSVC)
-        set_property(TARGET rsr200_panel PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        set_property(TARGET rsr200_control PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     endif()
     if(MINGW)
-        target_link_options(rsr200_panel PRIVATE -static)
+        target_link_options(rsr200_control PRIVATE -static)
     endif()
 else()
-    install(TARGETS rsr200_panel RUNTIME DESTINATION bin)
+    install(TARGETS rsr200_control RUNTIME DESTINATION bin)
 endif()
