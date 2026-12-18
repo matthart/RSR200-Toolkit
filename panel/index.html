@@ -527,7 +527,7 @@ function rxDiag() {
     ['Path', 'ADC ' + num(K.adc_clock, 0).toFixed(1) + ' MHz / ' + (K.decimation || '–') + ' = ' + msps(K.sample_rate) + ' · ' + (K.channels || '–') + ' ch', ''],
     ['Attenuator delivered channel', signed(K.att) + ' dB', ''],
   ];
-  return '<div class="card"><span class="cap">Diagnostics (not in the ExtIO panel)</span><div class="grid2">'
+  return '<div class="card"><span class="cap">Diagnostics</span><div class="grid2">'
     + spark(hist.temp, '#f2a93b', 'Temperature °C') + spark(hist.gps, '#5aa9ff', 'Clock correction Hz') + '</div>'
     + spark(hist.level, '#3ddc84', 'Level dBFS')
     + rows.map(([l, v, c]) => '<div class="drow"><span>' + esc(l) + '</span><span class="' + c + '">' + esc(v) + '</span></div>').join('')

@@ -22,6 +22,11 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
   `control` (This program / External panel): with External panel the
   program's antenna, ATT, direction and diversity values are ignored and the
   panel's apply.
+* The **SDR++ module** opens the control port too while the source runs, with
+  a new **Control** choice in its menu (This program / External panel). With
+  External panel the menu follows the panel and keeps its values for the next
+  start.
+* `rsr200_tcp.exe` and `rsr200_panel.exe` have an antenna icon.
 * `rsr200_tcp` is a hub: next to the rtl_tcp client, any number of control
   tools connect to its **control port** (127.0.0.1:55590) and change antenna,
   antenna power, RLA4 direction, diversity, ATT and VHF preamp while the stream

@@ -131,7 +131,7 @@ clock (manual 6.4).
 
 ## Control panel
 
-A small window next to OnAir (or SDRangel, FoxSDR, welle.io with `rsr200_tcp`)
+A small window next to OnAir (or SDR++, SDRangel, FoxSDR, welle.io with `rsr200_tcp`)
 for what the programs' settings lists make clumsy: antenna and supply, RLA4
 direction, ATT, the five ways the two ADCs work together, and diversity mixing
 with a live level meter and "Find null". A Receiver tab shows temperature,
@@ -143,7 +143,7 @@ to one line) and a strip across the screen in three sizes.
 
 <p align="center"><img src="docs/images/panel-receiver.png" width="300" alt="Receiver tab: temperature, GPS, clock, rates, packets and the program's log"></p>
 
-The driver and `rsr200_tcp` both serve it, the same page, from memory:
+The driver, the SDR++ module and `rsr200_tcp` all serve it, the same page, from memory:
 
 1. Start the stream in the program as usual. The driver opens its control port
    (127.0.0.1:55590) with the receiver.
@@ -488,6 +488,12 @@ the `sdrpp_core.dll` it loads into.
    a CH2 block (input, ADC combining, antenna, RLA4 direction, ATT) and the
    receiver settings. In **Antenna diversity** the magnitude and phase controls
    appear, with buttons for fine steps (Ctrl+click on a slider to type a value).
+5. For the control panel set **Control** to **External panel**. The module opens
+   the control port (http://127.0.0.1:55590/) while the source runs, and the menu
+   shows the address. With External panel the menu's CH1, CH2 and receiver
+   controls are greyed out and follow what the panel sets; SDR++ keeps those
+   values for the next start. ADC clock, sample rate and sample width stay in
+   SDR++'s menu. `"controlPort": 0` in `rsr200_config.json` turns the port off.
 
 If SDR++ crashes when it loads the module, the module was built from a different
 SDR++ version than the one you run: build again with `-SdrppRef` set to your

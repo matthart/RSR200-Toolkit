@@ -48,9 +48,14 @@ if (Test-Path $mod) { Remove-Item -Recurse -Force $mod }
 Copy-Item -Recurse (Join-Path $here "rsr200_source") $mod
 $common = Join-Path $mod "common"
 if (-not (Test-Path $common)) { [void][System.IO.Directory]::CreateDirectory($common) }
-foreach ($f in "Receiver.hpp", "Receiver.cpp", "UsbTransport.cpp", "Transport.hpp", "FTD3XXLoader.hpp", "FTD3XXLoader.cpp", "RSR200Protocol.hpp", "Version.hpp") {
+foreach ($f in "Receiver.hpp", "Receiver.cpp", "UsbTransport.cpp", "Transport.hpp", "FTD3XXLoader.hpp", "FTD3XXLoader.cpp", "RSR200Protocol.hpp", "Version.hpp",
+             "ControlServer.hpp", "ControlServer.cpp", "ConfigFile.hpp", "ConfigFile.cpp", "PanelPage.hpp") {
     Copy-Item (Join-Path $root "src\$f") $common
 }
+# The control panel page, built into the module (cmake/RSR200Panel.cmake looks for ../panel/index.html)
+foreach ($d in "cmake", "panel") { [void][System.IO.Directory]::CreateDirectory((Join-Path $mod $d)) }
+Copy-Item (Join-Path $root "cmake\RSR200Panel.cmake"), (Join-Path $root "cmake\EmbedPanel.cmake") (Join-Path $mod "cmake")
+Copy-Item (Join-Path $root "panel\index.html") (Join-Path $mod "panel")
 
 $cm = Join-Path $src "CMakeLists.txt"
 $text = Get-Content -Raw $cm
