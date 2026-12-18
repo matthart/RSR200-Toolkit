@@ -439,6 +439,38 @@ int main()
     dev.deactivateStream(st, 0, 0);
     dev.closeStream(st);
 
+    // Two receivers: a stream with channels 0 and 1 switches to dsp_mode=dual,
+    // channel 1 has its own frequency, and both channels come out
+    CHECK(dev.getNumChannels(SOAPY_SDR_RX) == 2);
+    st = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CS16, {0, 1}, {});
+    CHECK(dev.readSetting("dsp_mode") == "dual" && fake->dspMode == DSP_SEPARATE && (fake->portMode & 0x10));
+    dev.setFrequency(SOAPY_SDR_RX, 0, 3.6e6);
+    dev.setFrequency(SOAPY_SDR_RX, 1, 7.1e6);
+    CHECK(fake->lo1 == 3600000 && fake->lo2 == 7100000);
+    CHECK(dev.getFrequency(SOAPY_SDR_RX, 1) == 7.1e6 && dev.getFrequency(SOAPY_SDR_RX, 0) == 3.6e6);
+    dev.setGain(SOAPY_SDR_RX, 1, -3);
+    CHECK(dev.readSetting("gain2") == "-3" && fake->att2 == 10);
+    dev.activateStream(st, 0, 0, 0);
+    {
+        std::vector<int16_t> b1(2 * 1500), b2(2 * 1500);
+        size_t n2 = 0;
+        for (int tries = 0; n2 < 1500 && tries < 100; tries++) {
+            void *bb[] = {b1.data() + 2 * n2, b2.data() + 2 * n2};
+            ret = dev.readStream(st, bb, 1500 - n2, flags, t, 100000);
+            if (ret > 0) n2 += size_t(ret);
+        }
+        CHECK(n2 == 1500);
+        bool both = true;
+        for (size_t k = 0; k < n2 && both; k++)
+            both = b1[2 * k] >= 0 && b1[2 * k] < 1000 && b2[2 * k] >= 2000 && b2[2 * k] < 3000 && b2[2 * k] - b1[2 * k] == 2000;
+        CHECK(both);
+        CHECK(!dev.readSensor("level2").empty());
+    }
+    dev.deactivateStream(st, 0, 0);
+    dev.closeStream(st);
+    dev.setGain(SOAPY_SDR_RX, 1, -5);
+    dev.writeSetting("dsp_mode", "separate"); // as before: HF2 alone, so HF1 below goes back to parallel
+
     // A missing reply is retried once with a new number and then given up
     fake->answer = false;
     auto before = fake->received.size();

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -91,6 +92,7 @@ void SoapyRSR200::startControl(const SoapySDR::Kwargs &args, const ConfigFile *c
     h.state = [this]() {
         Args s = receiverControlState(_rx);
         s["control"] = _external ? "external" : "host";
+        s["dual_streams"] = "true"; // channel 1 of the stream is the second receiver
         return s;
     };
     // The server only calls this while control=external.
@@ -137,9 +139,16 @@ SoapySDR::Kwargs SoapyRSR200::getHardwareInfo() const
     return info;
 }
 
-size_t SoapyRSR200::getNumChannels(const int direction) const { return direction == SOAPY_SDR_RX ? 1 : 0; }
+// Channel 0 is what the RSR200 delivers in every mode. Channel 1 is the second
+// receiver of dsp_mode=dual (two receivers: CH2 on its own frequency); a
+// stream that asks for it switches to that mode.
+size_t SoapyRSR200::getNumChannels(const int direction) const { return direction == SOAPY_SDR_RX ? 2 : 0; }
 
-SoapySDR::Kwargs SoapyRSR200::getChannelInfo(const int, const size_t) const { return {{"name", "RSR200 channel 1"}}; }
+SoapySDR::Kwargs SoapyRSR200::getChannelInfo(const int, const size_t channel) const
+{
+    if (channel == 1) return {{"name", "RSR200 channel 2 (two receivers)"}};
+    return {{"name", "RSR200 channel 1"}};
+}
 
 // Stream
 
@@ -157,7 +166,14 @@ SoapySDR::Stream *SoapyRSR200::setupStream(const int direction, const std::strin
                                            const SoapySDR::Kwargs &)
 {
     if (direction != SOAPY_SDR_RX) throw std::runtime_error("RSR200: receive only");
-    if (channels.size() > 1 || (channels.size() == 1 && channels[0] != 0)) throw std::runtime_error("RSR200: one channel (0)");
+    std::vector<size_t> ch = channels.empty() ? std::vector<size_t>{0} : channels;
+    if (ch.size() > 2 || ch[0] > 1 || (ch.size() == 2 && (ch[1] > 1 || ch[1] == ch[0])))
+        throw std::runtime_error("RSR200: channels 0 and 1");
+    if (std::find(ch.begin(), ch.end(), size_t(1)) != ch.end() && !_rx.dual()) {
+        SoapySDR::log(SOAPY_SDR_INFO, "RSR200: stream with channel 1: two receivers (dsp_mode=dual)");
+        _rx.writeSetting("dsp_mode", "dual");
+    }
+    _streamChannels = ch;
     if (format == SOAPY_SDR_CF32) _format = Format::CF32;
     else if (format == SOAPY_SDR_CS16) _format = Format::CS16;
     else throw std::runtime_error("RSR200: stream format " + format + " not supported, use CF32 or CS16");
@@ -187,7 +203,11 @@ int SoapyRSR200::readStream(SoapySDR::Stream *, void *const *buffs, const size_t
 {
     flags = 0;
     timeNs = 0;
-    int r = _rx.read(buffs[0], numElems, _format, timeoutUs);
+    int r;
+    if (_streamChannels.size() == 1 && _streamChannels[0] == 0) r = _rx.read(buffs[0], numElems, _format, timeoutUs);
+    else if (_streamChannels.size() == 1) r = _rx.read2(nullptr, buffs[0], numElems, _format, timeoutUs);
+    else if (_streamChannels[0] == 0) r = _rx.read2(buffs[0], buffs[1], numElems, _format, timeoutUs);
+    else r = _rx.read2(buffs[1], buffs[0], numElems, _format, timeoutUs);
     if (r == READ_TIMEOUT) return SOAPY_SDR_TIMEOUT;
     if (r == READ_OVERFLOW) return SOAPY_SDR_OVERFLOW;
     return r;
@@ -195,25 +215,40 @@ int SoapyRSR200::readStream(SoapySDR::Stream *, void *const *buffs, const size_t
 
 // Antenna, gain, frequency
 
-std::vector<std::string> SoapyRSR200::listAntennas(const int, const size_t) const { return Receiver::antennas(); }
-void SoapyRSR200::setAntenna(const int, const size_t, const std::string &name)
+// Channel 1 (second receiver): HF2, or HF1 = the same input as channel 1.
+std::vector<std::string> SoapyRSR200::listAntennas(const int, const size_t channel) const
+{
+    if (channel == 1) return {"HF2", "HF1"};
+    return Receiver::antennas();
+}
+void SoapyRSR200::setAntenna(const int, const size_t channel, const std::string &name)
 {
     if (panelOwns("antenna")) {
         SoapySDR::logf(SOAPY_SDR_DEBUG, "RSR200: antenna %s ignored, the external panel is in control", name.c_str());
         return;
     }
+    if (channel == 1) {
+        if (name != "HF2" && name != "HF1") throw std::runtime_error("RSR200: channel 1 antenna " + name + " unknown (HF2, HF1)");
+        _rx.writeSetting("input2", name == "HF2" ? "hf2" : "ch1");
+        return;
+    }
     _rx.setAntenna(name);
 }
-std::string SoapyRSR200::getAntenna(const int, const size_t) const { return _rx.antenna(); }
+std::string SoapyRSR200::getAntenna(const int, const size_t channel) const
+{
+    if (channel == 1) return _rx.readSetting("input2") == "hf2" ? "HF2" : "HF1";
+    return _rx.antenna();
+}
 
 std::vector<std::string> SoapyRSR200::listGains(const int, const size_t) const { return {"ATT"}; }
-void SoapyRSR200::setGain(const int, const size_t, const double value)
+void SoapyRSR200::setGain(const int, const size_t channel, const double value)
 {
     if (panelOwns("gain")) {
         SoapySDR::logf(SOAPY_SDR_DEBUG, "RSR200: gain %.1f ignored, the external panel is in control", value);
         return;
     }
-    _rx.setGain(value);
+    if (channel == 1) _rx.writeSetting("gain2", std::to_string(int(std::lround(value))));
+    else _rx.setGain(value);
 }
 
 void SoapyRSR200::setGain(const int direction, const size_t channel, const std::string &name, const double value)
@@ -222,7 +257,11 @@ void SoapyRSR200::setGain(const int direction, const size_t channel, const std::
     setGain(direction, channel, value);
 }
 
-double SoapyRSR200::getGain(const int, const size_t, const std::string &) const { return _rx.gain(); }
+double SoapyRSR200::getGain(const int, const size_t channel, const std::string &) const
+{
+    if (channel == 1) return std::atof(_rx.readSetting("gain2").c_str());
+    return _rx.gain();
+}
 
 SoapySDR::Range SoapyRSR200::getGainRange(const int, const size_t, const std::string &) const
 {
@@ -231,13 +270,17 @@ SoapySDR::Range SoapyRSR200::getGainRange(const int, const size_t, const std::st
 
 SoapySDR::Range SoapyRSR200::getGainRange(const int d, const size_t c) const { return getGainRange(d, c, "ATT"); }
 
-void SoapyRSR200::setFrequency(const int, const size_t, const std::string &name, const double frequency, const SoapySDR::Kwargs &)
+void SoapyRSR200::setFrequency(const int, const size_t channel, const std::string &name, const double frequency, const SoapySDR::Kwargs &)
 {
     if (name != "RF") throw std::runtime_error("RSR200: frequency element " + name + " unknown (RF)");
-    _rx.setFrequency(frequency);
+    if (channel == 1) _rx.setFrequency2(frequency);
+    else _rx.setFrequency(frequency);
 }
 
-double SoapyRSR200::getFrequency(const int, const size_t, const std::string &) const { return _rx.frequency(); }
+double SoapyRSR200::getFrequency(const int, const size_t channel, const std::string &) const
+{
+    return channel == 1 ? _rx.frequency2() : _rx.frequency();
+}
 std::vector<std::string> SoapyRSR200::listFrequencies(const int, const size_t) const { return {"RF"}; }
 
 SoapySDR::RangeList SoapyRSR200::getFrequencyRange(const int, const size_t, const std::string &) const
@@ -277,7 +320,8 @@ SoapySDR::RangeList SoapyRSR200::getBandwidthRange(const int, const size_t) cons
 
 std::vector<std::string> SoapyRSR200::listSensors() const
 {
-    return {"temperature", "gps_correction", "overload", "overload1", "overload2", "auto_att_active", "lost_packets", "dropped_packets"};
+    return {"temperature", "gps_correction", "overload", "overload1", "overload2", "auto_att_active", "lost_packets", "dropped_packets",
+            "level", "level2"};
 }
 
 SoapySDR::ArgInfo SoapyRSR200::getSensorInfo(const std::string &key) const
@@ -294,6 +338,8 @@ SoapySDR::ArgInfo SoapyRSR200::getSensorInfo(const std::string &key) const
     else if (key == "lost_packets") { a.name = "USB packets lost"; a.type = SoapySDR::ArgInfo::INT;
         a.description = "Gaps in the RSR200's packet counter since the device was opened"; }
     else if (key == "dropped_packets") { a.name = "Packets dropped (host too slow)"; a.type = SoapySDR::ArgInfo::INT; }
+    else if (key == "level" || key == "level2") { a.name = key == "level" ? "Level" : "Level channel 2 (two receivers)";
+        a.units = "dBFS"; a.type = SoapySDR::ArgInfo::FLOAT; }
     return a;
 }
 
@@ -366,12 +412,12 @@ SoapySDR::ArgInfoList SoapyRSR200::getSettingInfo() const
 
     a = {};
     a.key = "dsp_mode"; a.name = "CH2 ADC combining"; a.type = SoapySDR::ArgInfo::STRING; a.value = "parallel";
-    a.options = {"parallel", "serial_lower", "serial_upper", "diversity", "separate"};
+    a.options = {"parallel", "serial_lower", "serial_upper", "diversity", "separate", "dual"};
     a.optionNames = {"Parallel (Par)", "Serial, lower sideband (SerL)", "Serial, upper sideband (SerU)",
-                     "Antenna diversity (Div)", "CH2 alone (Sep)"};
+                     "Antenna diversity (Div)", "CH2 alone (Sep)", "Two receivers (CH1 + CH2 streams)"};
     a.description = "Par adds both ADCs (about 2 dB SNR). SerL/SerU interleave them and damp the neighbouring Nyquist zone. "
                     "Div adds channel 2 with the magnitude and phase below to channel 1, to null an interferer. "
-                    "CH2 alone delivers channel 2 only.";
+                    "CH2 alone delivers channel 2 only. Two receivers: channel 1 and channel 2 each on its own frequency, as stream channels 0 and 1.";
     l.push_back(a);
 
     a = {};

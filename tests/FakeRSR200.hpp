@@ -28,7 +28,7 @@ public:
     uint16_t mixMag = 0;
     int16_t mixPhase = 0;
     int mixCount = 0;
-    int32_t lo = 0;
+    int32_t lo = 0, lo1 = 0, lo2 = 0; // last LO, and per channel
     unsigned clock10 = 1250;
     std::atomic<bool> skipCounter{false};
     std::atomic<bool> answer{true};
@@ -60,7 +60,11 @@ public:
         case CMD_ADC_CLOCK: clock10 = c[5] | (c[6] & 0x7F) << 8; reply[0] = 0xF2; reply[1] = c[5]; reply[2] = c[6]; wr32(reply + 4, n); break;
         case CMD_SET_LO_IP:
             if (c[5] == 9) { mixMag = uint16_t(c[6] | c[7] << 8); mixPhase = int16_t(uint16_t(c[8] | c[9] << 8)); mixCount++; }
-            else lo = int32_t(rd32(&c[6]));
+            else {
+                lo = int32_t(rd32(&c[6]));
+                if (c[5] == 0 || c[5] == 2) lo1 = lo;
+                if (c[5] == 1 || c[5] == 2) lo2 = lo;
+            }
             reply[0] = 0xB0; reply[1] = c[5]; reply[2] = 0; wr32(reply + 4, n); break;
         case CMD_VAR16: {
             uint16_t v = uint16_t(c[6] | c[7] << 8);

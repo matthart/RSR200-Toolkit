@@ -107,5 +107,6 @@ private:
     std::atomic<rsr200::ControlServer *> _logTarget{nullptr}; // gets the receiver's log lines
     rsr200::Receiver _rx;
     rsr200::Format _format = rsr200::Format::CF32;
+    std::vector<size_t> _streamChannels{0}; // channel 1 = the second receiver (dsp_mode=dual)
     std::unique_ptr<rsr200::ControlServer> _control; // after _rx: stops before the receiver goes
 };

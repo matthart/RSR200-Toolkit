@@ -145,8 +145,9 @@ Args receiverControlState(Receiver &rx)
     std::snprintf(b, sizeof(b), "%+d", int(std::lround(rx.gain())));
     s["att"] = b;
     for (const char *k : {"temperature", "gps_correction", "gps_locked", "overload", "overload1", "overload2", "auto_att_active",
-                          "level", "packets", "decimation", "channels"})
+                          "level", "level2", "packets", "decimation", "channels"})
         s[k] = rx.readSensor(k);
+    s["frequency2"] = rx.readSetting("frequency2"); // channel 2's own frequency with dsp_mode=dual
     s["packets_lost"] = rx.readSensor("lost_packets");
     s["packets_dropped"] = rx.readSensor("dropped_packets");
     // The USB transport describes itself as "USB ..."; a LAN one as "LAN <address>[:port]".
