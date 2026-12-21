@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ConfigFile.hpp"
+#include "ProgramPath.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -79,16 +80,7 @@ std::string configPath(const std::string &configArg)
 
 std::string programName()
 {
-    std::string path;
-#ifdef _WIN32
-    char buf[MAX_PATH * 2];
-    DWORD n = GetModuleFileNameA(nullptr, buf, DWORD(sizeof(buf)));
-    if (n > 0 && n < sizeof(buf)) path.assign(buf, n);
-#else
-    char buf[4096];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n > 0) path.assign(buf, size_t(n));
-#endif
+    std::string path = executablePath();
     size_t slash = path.find_last_of("/\\");
     if (slash != std::string::npos) path = path.substr(slash + 1);
     return withoutExe(path);

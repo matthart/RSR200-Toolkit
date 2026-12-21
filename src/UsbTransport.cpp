@@ -201,7 +201,7 @@ std::vector<UsbDeviceInfo> listUsb(const std::string &ftdiDll)
     DWORD n = 0;
     if (lib->CreateDeviceInfoList(&n) != FT_OK || n == 0) return out;
     std::vector<DeviceInfoNode> nodes(n);
-    if (lib->GetDeviceInfoList(nodes.data(), &n) != FT_OK) return out;
+    if (lib->GetDeviceInfoList(nodes.data(), &n) != FT_OK || n > nodes.size()) return out;
     for (DWORD i = 0; i < n; i++) {
         UsbDeviceInfo d;
         d.serial.assign(nodes[i].SerialNumber, strnlen(nodes[i].SerialNumber, sizeof(nodes[i].SerialNumber)));
@@ -232,7 +232,7 @@ std::unique_ptr<Transport> openUsb(const std::string &serial, int index, const s
     return std::unique_ptr<Transport>(new UsbTransport(lib, h, what + " via " + lib->path()));
 }
 
-#else // Linux (and other Unix): FTDI's D3XX for Linux, libftd3xx.so
+#else // Linux and macOS: D3XX FIFO API with timeouts
 
 // D3XX for Linux keeps several USB requests queued in its own threads, so a
 // plain read with a timeout keeps up with the stream (FTDI, D3XX for Linux README).
@@ -292,6 +292,10 @@ private:
             ULONG got = 0;
             FT_STATUS s = _lib->ReadPipeEx(_h, FIFO_0, buf.data(), READ_BYTES, &got, READ_TIMEOUT_MS);
             if (!_run) break;
+            if (got > buf.size()) {
+                if (_onError) _onError("D3XX returned an invalid read length; reopen the device");
+                break;
+            }
             if (s == FT_OK || (s == FT_TIMEOUT && got > 0)) {
                 consecutiveErrors = 0;
                 const uint8_t *data = buf.data();
@@ -346,9 +350,13 @@ Library *loadLib(const std::string &ftdiDll)
     std::string error;
     Library *lib = Library::get(ftdiDll, error);
     if (lib == nullptr)
-        throw std::runtime_error("RSR200: FTDI's D3XX library could not be loaded (" + error +
-                                 "). Install libftd3xx.so from FTDI's \"D3XX for Linux\" package (e.g. to /usr/local/lib, then run ldconfig) "
-                                 "or put it next to the program, or give its path with ftdi_dll=.");
+        throw std::runtime_error("RSR200: FTDI D3XX could not be loaded (" + error +
+#ifdef __APPLE__
+                                 "). Install the native ARM64/universal libftd3xx.dylib from FTDI, "
+#else
+                                 "). Install the matching libftd3xx.so from FTDI (run ldconfig if applicable), "
+#endif
+                                 "or give its absolute path with ftdi_dll=.");
     return lib;
 }
 
@@ -359,9 +367,15 @@ std::vector<UsbDeviceInfo> listUsb(const std::string &ftdiDll)
     Library *lib = loadLib(ftdiDll);
     std::vector<UsbDeviceInfo> out;
     DWORD n = 0;
-    if (lib->CreateDeviceInfoList(&n) != FT_OK || n == 0) return out;
+    FT_STATUS status = lib->CreateDeviceInfoList(&n);
+    if (status != FT_OK)
+        throw std::runtime_error(std::string("FT_CreateDeviceInfoList: ") + statusName(status));
+    if (n == 0) return out;
     std::vector<DeviceInfoNode> nodes(n);
-    if (lib->GetDeviceInfoList(nodes.data(), &n) != FT_OK) return out;
+    status = lib->GetDeviceInfoList(nodes.data(), &n);
+    if (status != FT_OK)
+        throw std::runtime_error(std::string("FT_GetDeviceInfoList: ") + statusName(status));
+    if (n > nodes.size()) throw std::runtime_error("D3XX returned an invalid device count");
     for (DWORD i = 0; i < n; i++) {
         UsbDeviceInfo d;
         d.serial.assign(nodes[i].SerialNumber, strnlen(nodes[i].SerialNumber, sizeof(nodes[i].SerialNumber)));
@@ -388,8 +402,12 @@ std::unique_ptr<Transport> openUsb(const std::string &serial, int index, const s
     }
     if (s != FT_OK || h == nullptr)
         throw std::runtime_error("RSR200: cannot open " + what + " (" + statusName(s) +
-                                 "). Close any other program using the RSR200, and check that the udev rule for FTDI "
-                                 "FT60x devices is installed (51-ftd3xx.rules from FTDI's D3XX for Linux, then replug).");
+                                 "). Close other programs using the RSR200 and "
+#ifdef __APPLE__
+                                 "check USB access, cable and the installed FTDI macOS package.");
+#else
+                                 "check the FT60x udev rules and replug the device.");
+#endif
     return std::unique_ptr<Transport>(new UsbTransport(lib, h, what + " via " + lib->path()));
 }
 

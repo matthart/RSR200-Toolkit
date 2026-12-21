@@ -3,6 +3,8 @@
 
 #include <mutex>
 #include <map>
+#include <vector>
+#include "ProgramPath.hpp"
 
 #ifndef _WIN32
 #include <dlfcn.h>
@@ -20,6 +22,7 @@ const char *statusName(FT_STATUS s)
     case FT_DEVICE_NOT_FOUND: return "FT_DEVICE_NOT_FOUND";
     case FT_DEVICE_NOT_OPENED: return "FT_DEVICE_NOT_OPENED";
     case FT_IO_ERROR: return "FT_IO_ERROR";
+    case FT_INSUFFICIENT_RESOURCES: return "FT_INSUFFICIENT_RESOURCES";
     case FT_INVALID_PARAMETER: return "FT_INVALID_PARAMETER";
     case FT_NOT_SUPPORTED: return "FT_NOT_SUPPORTED";
     case FT_TIMEOUT: return "FT_TIMEOUT";
@@ -91,7 +94,7 @@ bool Library::load(const std::string &name, std::string &error)
     void *m = dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (m == nullptr) {
         const char *e = dlerror();
-        error += std::string(e ? e : (name + ": not found").c_str()) + ". ";
+        error += name + ": " + (e ? e : "not found") + ". ";
         return false;
     }
     std::string missing;
@@ -112,17 +115,6 @@ bool Library::load(const std::string &name, std::string &error)
     return true;
 }
 
-// Folder of the running program, with a trailing slash, or "".
-static std::string programDir()
-{
-    char buf[PATH_MAX] = {0};
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n <= 0) return "";
-    std::string p(buf, size_t(n));
-    size_t slash = p.find_last_of('/');
-    return slash == std::string::npos ? "" : p.substr(0, slash + 1);
-}
-
 #endif
 
 Library *Library::get(const std::string &preferred, std::string &error)
@@ -140,7 +132,27 @@ Library *Library::get(const std::string &preferred, std::string &error)
 #ifdef _WIN32
     else ok = lib->load("FTD3XXWU.dll", error) || lib->load("FTD3XX.dll", error);
 #else
-    else ok = lib->load("libftd3xx.so", error) || lib->load(programDir() + "libftd3xx.so", error);
+    else {
+#ifdef __APPLE__
+        const std::vector<std::string> names = {"libftd3xx.dylib", "libftd3xx_ARM.dylib"};
+        const std::vector<std::string> dirs = {"/usr/local/lib/", "/opt/homebrew/lib/"};
+#else
+        const std::vector<std::string> names = {"libftd3xx.so", "libftd3xx.so.1"
+#ifdef __aarch64__
+            , "libftd3xx_ARM.so"
+#endif
+        };
+        const std::vector<std::string> dirs = {"/usr/local/lib/"};
+#endif
+        const auto exeDir = rsr200::programDirectory();
+        for (const auto &name : names) {
+            if (lib->load(name, error)) { ok = true; break; }
+            if (!exeDir.empty() && lib->load(exeDir + name, error)) { ok = true; break; }
+            for (const auto &dir : dirs)
+                if (lib->load(dir + name, error)) { ok = true; break; }
+            if (ok) break;
+        }
+    }
 #endif
     if (!ok) {
         delete lib;

@@ -53,6 +53,8 @@ typedef int lan_socket_t;
 static const lan_socket_t LAN_BAD = -1;
 #endif
 
+#include "SocketCompat.hpp"
+
 namespace rsr200 {
 
 namespace {
@@ -93,7 +95,7 @@ size_t lanLength(uint8_t cmd)
 bool sendAll(lan_socket_t s, const uint8_t *p, size_t n)
 {
     while (n > 0) {
-        int k = ::send(s, reinterpret_cast<const char *>(p), int(n), 0);
+        int k = ::send(s, reinterpret_cast<const char *>(p), int(n), socketSendFlags);
         if (k <= 0) return false;
         p += k;
         n -= size_t(k);
@@ -130,7 +132,7 @@ public:
             throw std::runtime_error("RSR200: LAN address " + host + " not found");
         }
         _s = ::socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-        bool ok = _s != LAN_BAD && connectWithTimeout(res->ai_addr, socklen_t(res->ai_addrlen), 3000);
+        bool ok = _s != LAN_BAD && configureNoSigPipe(_s) && connectWithTimeout(res->ai_addr, socklen_t(res->ai_addrlen), 3000);
         ::freeaddrinfo(res);
         if (!ok) {
             cleanup();

@@ -1,5 +1,5 @@
 // Run-time loader for FTDI's D3XX library (FTD3XXWU.dll or FTD3XX.dll on
-// Windows, libftd3xx.so on Linux).
+// Windows, libftd3xx.so on Linux, libftd3xx.dylib on macOS).
 //
 // The RSR200 uses an FTDI FT601Q USB 3.0 FIFO bridge. FTDI ships two Windows
 // drivers: the newer WinUSB based one (FTD3XXWU.dll, recommended by Reuter for
@@ -12,13 +12,18 @@
 
 #include <string>
 #include <cstdint>
+#include <cstddef>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX // keep std::min/std::max usable (MSVC)
 #endif
 #include <windows.h>
-#else
+#endif
+
+namespace ftd3xx {
+
+#ifndef _WIN32
 // The types of FTDI's D3XX for Linux (WinTypes.h): ULONG and DWORD are 32 bit.
 typedef void *HANDLE;
 typedef unsigned int ULONG, *PULONG, DWORD, *LPDWORD;
@@ -30,8 +35,6 @@ typedef OVERLAPPED *LPOVERLAPPED;
 #define WINAPI
 #endif
 
-namespace ftd3xx {
-
 typedef PVOID FT_HANDLE;
 typedef ULONG FT_STATUS;
 
@@ -42,6 +45,7 @@ enum : FT_STATUS {
     FT_DEVICE_NOT_FOUND = 2,
     FT_DEVICE_NOT_OPENED = 3,
     FT_IO_ERROR = 4,
+    FT_INSUFFICIENT_RESOURCES = 5,
     FT_INVALID_PARAMETER = 6,
     FT_NOT_SUPPORTED = 17,
     FT_TIMEOUT = 19,
@@ -67,6 +71,13 @@ struct DeviceInfoNode {
     FT_HANDLE ftHandle;
 };
 
+static_assert(sizeof(ULONG) == 4 && sizeof(DWORD) == 4, "D3XX requires 32-bit ULONG/DWORD");
+static_assert(sizeof(FT_STATUS) == 4, "D3XX status must be 32-bit");
+static_assert(offsetof(DeviceInfoNode, SerialNumber) == 16 &&
+              offsetof(DeviceInfoNode, Description) == 32 &&
+              offsetof(DeviceInfoNode, ftHandle) == 64 &&
+              sizeof(DeviceInfoNode) == 64 + sizeof(void *), "D3XX device node ABI mismatch");
+
 const char *statusName(FT_STATUS s);
 
 class Library {
@@ -82,7 +93,7 @@ public:
     typedef FT_STATUS(WINAPI *SetPipeTimeout_t)(FT_HANDLE, UCHAR, ULONG);
     typedef FT_STATUS(WINAPI *CreateDeviceInfoList_t)(LPDWORD);
     typedef FT_STATUS(WINAPI *GetDeviceInfoList_t)(DeviceInfoNode *, LPDWORD);
-    // Linux: FT_ReadPipeEx/FT_WritePipeEx(handle, FIFO index, buffer, length, done, timeout ms)
+    // Linux/macOS: FT_ReadPipeEx/FT_WritePipeEx(handle, FIFO index, buffer, length, done, timeout ms)
     typedef FT_STATUS(WINAPI *PipeTimeout_t)(FT_HANDLE, UCHAR, PUCHAR, ULONG, PULONG, DWORD);
 
     Create_t Create = nullptr;
@@ -98,12 +109,12 @@ public:
     SetPipeTimeout_t SetPipeTimeout = nullptr;
     CreateDeviceInfoList_t CreateDeviceInfoList = nullptr;
     GetDeviceInfoList_t GetDeviceInfoList = nullptr;
-    PipeTimeout_t ReadPipeEx = nullptr;  // Linux only
-    PipeTimeout_t WritePipeEx = nullptr; // Linux only
+    PipeTimeout_t ReadPipeEx = nullptr;  // Unix only
+    PipeTimeout_t WritePipeEx = nullptr; // Unix only
 
     // Loads the library once per process. `preferred` is a file name or path
     // (device argument ftdi_dll); empty tries FTD3XXWU.dll, then FTD3XX.dll
-    // (Linux: libftd3xx.so on the library path, then next to the program).
+    // (Unix: native shared-library names, then executable / standard dirs).
     // Returns nullptr and fills `error` if no usable library was found.
     static Library *get(const std::string &preferred, std::string &error);
 

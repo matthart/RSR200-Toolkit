@@ -7,6 +7,7 @@
 #pragma once
 
 #include "FakeRSR200.hpp"
+#include "SocketCompat.hpp"
 
 namespace rsr200 {
 
@@ -77,7 +78,7 @@ private:
     {
         std::lock_guard<std::mutex> lock(_sendMutex);
         while (n > 0) {
-            int k = ::send(_client, reinterpret_cast<const char *>(p), int(n), 0);
+            int k = ::send(_client, reinterpret_cast<const char *>(p), int(n), socketSendFlags);
             if (k <= 0) return;
             p += k;
             n -= size_t(k);
@@ -87,7 +88,7 @@ private:
     void serve()
     {
         _client = ::accept(_listen, nullptr, nullptr);
-        if (!_run) return;
+        if (!_run || !configureNoSigPipe(_client)) return;
         usb.packetsPerPause = 256; // about a block per pause (see FakeRSR200)
         usb.start([this](const uint8_t *pkt) { onPacket(pkt); }, nullptr);
         std::vector<uint8_t> in;

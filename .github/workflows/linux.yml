@@ -1,18 +1,67 @@
-# Builds rsr200_server, the SoapySDR module and the panel app on Linux and runs the tests against
-# the simulated RSR200.
-name: Linux build
+# Native builds; no FTDI proprietary binaries are fetched or redistributed.
+name: Unix build
 on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            name: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            name: linux-arm64
+          - runner: macos-15
+            arch: arm64
+            name: macos-arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y cmake g++ libsoapysdr-dev libgtk-3-dev libwebkit2gtk-4.1-dev
-      - run: tools/rsr200_server/build-linux.sh
-      - run: cmake -S . -B build -DRSR200_BUILD_TESTS=ON && cmake --build build -j2
-      - run: ctest --test-dir build --output-on-failure
-      - run: cmake -S tools/rsr200_control -B build-panel && cmake --build build-panel -j2   # the panel app
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ libsoapysdr-dev soapysdr-tools libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install soapysdr cmake
+      - name: Check native architecture
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - name: Build and simulate
+        env:
+          RSR200_BUILD_DIR: ${{ github.workspace }}/build-unix
+        run: scripts/build-unix.sh
+      - name: Build native Linux panel (existing feature)
+        if: runner.os == 'Linux'
+        run: cmake -S tools/rsr200_control -B build-panel && cmake --build build-panel -j2
+      - name: Verify module registration and architecture
+        shell: bash
+        run: |
+          mkdir -p smoke-plugin
+          cp build-unix/*rsr200Support.so smoke-plugin/
+          export SOAPY_SDR_PLUGIN_PATH="$PWD/smoke-plugin"
+          export RSR200_CONFIG=none
+          SoapySDRUtil --info | tee soapy-info.txt
+          grep -E 'Available factories.*rsr200' soapy-info.txt
+          SoapySDRUtil --find="driver=rsr200,lan=127.0.0.1"
+          if [ "${{ runner.os }}" = macOS ]; then ext=dylib; else ext=so; fi
+          SoapySDRUtil --find="driver=rsr200,ftdi_dll=$PWD/build-unix/libmock_d3xx.$ext" | tee usb-smoke.txt
+          grep SIM2 usb-smoke.txt
+          file build-unix/*rsr200Support* build-unix/tools/rsr200_server/rsr200_server
+      - name: Assemble staging directory
+        shell: bash
+        run: |
+          # The installed module is under lib[/multiarch]/SoapySDR/modules<ABI>.
+          cmake --install build-unix --prefix "$PWD/stage"
+          cp LICENSE README.md docs/INSTALL-DE.md docs/PORTING-REPORT-DE.md rsr200.conf.example soapy-info.txt stage/
+          if [ "${{ runner.os }}" = Linux ]; then
+            cp tools/rsr200_server/60-rsr200.rules stage/
+            cp build-panel/rsr200_control stage/bin/
+          fi
+          tar -czf "rsr200-${{ matrix.name }}.tar.gz" -C stage .
       - uses: actions/upload-artifact@v4
         with:
-          name: rsr200_server-linux-x64
-          path: tools/rsr200_server/out/rsr200_server
+          name: rsr200-${{ matrix.name }}
+          path: rsr200-${{ matrix.name }}.tar.gz
