@@ -719,7 +719,11 @@ where `FTD3XXWU.dll` already is). With `-WelleIo` it also writes
 `start-welle-io.cmd` there, which starts the server in its own window and then
 welle.io. `build-all.cmd` does the same (step `server`) with `WelleIo` set.
 
-### Build on Linux
+### Build on Linux and macOS
+
+For native Linux x86_64, Linux ARM64 and Apple Silicon macOS builds of the SoapySDR module and rtl_tcp server, see [German installation guide](docs/INSTALL-DE.md) and [porting report](docs/PORTING-REPORT-DE.md).
+
+#### Existing standalone Linux build
 
 `rsr200_server` runs on Linux too, with FTDI's **D3XX for Linux** library
 (`libftd3xx.so`, from ftdichip.com, *Drivers > D3XX*). It is loaded at run

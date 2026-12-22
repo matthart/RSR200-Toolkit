@@ -43,6 +43,8 @@ static const int SEND_FLAGS = 0;
 #endif
 #endif
 
+#include "SocketCompat.hpp"
+
 namespace rsr200 {
 
 // ---------------------------------------------------------------------------
@@ -630,6 +632,7 @@ void ControlServer::acceptLoop()
         socklen_t peerLen = sizeof(peer);
         sock_t s = ::accept(l, reinterpret_cast<sockaddr *>(&peer), &peerLen);
         if (s == NO_SOCKET) continue;
+        if (!configureNoSigPipe(s)) { CLOSESOCKET(s); continue; }
         int yes = 1;
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&yes), sizeof(yes));
         auto c = std::make_shared<Client>();

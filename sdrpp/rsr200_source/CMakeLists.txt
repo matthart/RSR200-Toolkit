@@ -28,8 +28,12 @@ target_include_directories(rsr200_source PRIVATE "${RSR200_COMMON}")
 # The control port for the external panel, with the panel page built in.
 include("${RSR200_CMAKE}/RSR200Panel.cmake")
 rsr200_embed_panel(rsr200_source)
+find_package(Threads REQUIRED)
+target_link_libraries(rsr200_source PRIVATE Threads::Threads)
 if (WIN32)
     target_link_libraries(rsr200_source PRIVATE ws2_32)
+else ()
+    target_link_libraries(rsr200_source PRIVATE ${CMAKE_DL_LIBS})
 endif ()
 # The file says which program it is for; SDR++ goes by the module's own name
 # (rsr200_source), not by the file name.

@@ -104,6 +104,7 @@ static void testConfigFile()
     CHECK(merged["ant1"] == "12v" && merged["rla4_dir1"] == "90" && merged["driver"] == "rsr200");
     CHECK(added.find("ant1") == std::string::npos && added.find("rla4_dir1=90") != std::string::npos);
 
+    CHECK(programName() == "test_rsr200");
     CHECK(configPath("none").empty());
     CHECK(configPath("/tmp/x.conf") == "/tmp/x.conf");
     CHECK(configPath("").find("rsr200.conf") != std::string::npos || configPath("").empty());
